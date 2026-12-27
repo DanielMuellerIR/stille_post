@@ -339,4 +339,4 @@ The Sparkle feed and release automation are documented in
 ## License
 
 [MIT](LICENSE). See the [third-party notices (German)](THIRD-PARTY.md) for
-components and models. Source version **0.9.58**. [Changelog (German)](CHANGELOG.md).
+components and models. Source version **0.9.62**. [Changelog (German)](CHANGELOG.md).
