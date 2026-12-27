@@ -8,8 +8,9 @@ GPU-Pfad einen funktionierenden Vulkan-Treiber. CPU bleibt konfigurierbar.
 
 ## Installieren und starten
 
-Das [Linux-Archiv für x86_64](https://github.com/DanielMuellerIR/stille_post/releases/tag/v0.9.53)
-entpacken und `StillePost.AppDir/install.sh` ausführen.
+Das Linux-Archiv für x86_64 aus den [Releases](https://github.com/DanielMuellerIR/stille_post/releases)
+entpacken und `StillePost.AppDir/install.sh` ausführen. Die Adresse des Pakets im
+aktuellen Linux-Kanal steht im [signierten Linux-Feed](#updates).
 
 Wer das Archiv aus dem Quellstand bauen möchte, benötigt Docker.
 

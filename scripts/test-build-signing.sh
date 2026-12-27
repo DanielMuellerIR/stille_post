@@ -10,7 +10,7 @@ FIXTURE="$TEST_ROOT/project"
 FAKE_BIN="$TEST_ROOT/bin"
 mkdir -p "$FIXTURE/scripts" "$FAKE_BIN"
 cp scripts/build-app.sh "$FIXTURE/scripts/"
-cp VERSION THIRD-PARTY.md "$FIXTURE/"
+cp VERSION LICENSE THIRD-PARTY.md "$FIXTURE/"
 mkdir -p "$FIXTURE/Sources/StillePostCore"
 cp -R Sources/StillePostCore/Resources "$FIXTURE/Sources/StillePostCore/"
 mkdir -p "$FIXTURE/Resources"
@@ -77,6 +77,7 @@ for scenario in none other; do
     fi
     grep -Fq -- '--force --sign - ' "$TEST_CODESIGN_LOG"
     [[ $(wc -l < "$TEST_CODESIGN_LOG") -eq 1 ]]
+    cmp LICENSE "$FIXTURE/build/StillePost.app/Contents/Resources/LICENSE"
     grep -Fxq 'aktuelle Ressourcen' "$FIXTURE/build/StillePost.app/Contents/Resources/StillePost_StillePostCore.bundle/marker"
     /usr/bin/python3 - "$FIXTURE/build/StillePost.app" <<'PY'
 from pathlib import Path

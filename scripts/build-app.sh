@@ -104,6 +104,8 @@ fi
 # Lizenzhinweise der eingebetteten Drittkomponenten gehören auch ins ausgelieferte
 # Binärpaket, nicht nur in den Quelltext des Repositories.
 cp THIRD-PARTY.md "$APP/Contents/Resources/Third-Party-Licenses.md"
+install -m 0644 LICENSE "$APP/Contents/Resources/LICENSE"
+cmp LICENSE "$APP/Contents/Resources/LICENSE"
 
 # Versionsnummer aus der zentralen VERSION-Datei übernehmen.
 VERSION="$(cat VERSION)"

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Packt die bereits gebauten ELF-Dateien samt Laufzeit, ohne Host-GPU-Treiber."""
+import hashlib
 import pathlib
 import shutil
 import subprocess
@@ -135,6 +136,19 @@ for translation in pathlib.Path("/usr/share/qt6/translations").glob("qtbase_de.q
 shutil.copy2(root / "THIRD-PARTY.md", bundle / "THIRD-PARTY.md")
 licenses = bundle / "licenses"
 licenses.mkdir(exist_ok=True)
+if (bundle / "bin/ollama").is_file():
+    # Originaltext von Ollama v0.40.14, passend zu scripts/build-linux.sh.
+    notice = licenses / "ollama-LICENSE.txt"
+    source = root / "linux/ollama-LICENSE.txt"
+    if source.is_symlink() or not source.is_file():
+        raise FileNotFoundError(f"Ollama-Lizenz fehlt oder ist keine reguläre Datei: {source}")
+    with notice.open("xb") as output:
+        output.write(source.read_bytes())
+    notice.chmod(0o644)
+    if hashlib.sha256(notice.read_bytes()).hexdigest() != (
+        "5934ed2ce0d15154bcdb9c85203210abac0da4314af34081e36df4599f90b226"
+    ):
+        raise ValueError("Ollama-Lizenz im Paket stimmt nicht mit dem Original überein")
 shutil.copytree("/usr/share/common-licenses", licenses / "common", dirs_exist_ok=True)
 shutil.copy2("/opt/onnxruntime/LICENSE", licenses / "onnxruntime.LICENSE")
 if pathlib.Path("/opt/onnxruntime/ThirdPartyNotices.txt").exists():

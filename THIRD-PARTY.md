@@ -1,7 +1,7 @@
 # Drittanbieter-Lizenzen
 
-Stille Post enthält Sparkle 2.9.4. Es folgen die vollständigen, mit Sparkle
-ausgelieferten Lizenzhinweise.
+Die macOS-App enthält Sparkle 2.9.4. Die Lizenzhinweise in diesem Abschnitt
+liegen im App-Bundle unter `Contents/Resources/Third-Party-Licenses.md`.
 
 Copyright (c) 2006-2013 Andy Matuschak.
 Copyright (c) 2009-2013 Elgato Systems GmbH.
@@ -141,14 +141,22 @@ Die Linux-Ausgabe enthält dynamisch geladene Bibliotheken und separate Programm
 für Qt 6, FFmpeg, OpenSSL, libsecret, AT-SPI, libpulse, libqrencode sowie deren
 Laufzeitabhängigkeiten. Die unveränderten Copyright- und Lizenzdateien der
 Build-Distribution liegen im Paket unter `licenses/`; die Bibliotheken bleiben
-als einzelne Dateien austauschbar. whisper.cpp und Ollama werden als separate
-Programme eingebunden.
+als einzelne Dateien austauschbar.
+
+[whisper.cpp 1.8.4](https://github.com/ggml-org/whisper.cpp/tree/v1.8.4)
+wird als separates Programm `whisper-server` gebaut. Sein Lizenztext liegt
+unter `licenses/whisper.cpp.LICENSE`. Der reguläre Paketbau übernimmt ferner
+das Programm und die Laufzeitbibliotheken aus dem
+[Linux-Archiv von Ollama 0.40.14](https://github.com/ollama/ollama/releases/tag/v0.40.14).
+Enthält das Paket Ollama, liegt dessen [MIT-Lizenz](linux/ollama-LICENSE.txt)
+unter `licenses/ollama-LICENSE.txt`. Der Paketbau prüft die Kopie gegen
+die SHA-256-Prüfsumme des [Originaltexts](https://github.com/ollama/ollama/blob/v0.40.14/LICENSE).
+[`scripts/build-linux.sh`](scripts/build-linux.sh) hält die Bezugsstände fest.
 
 [ONNX Runtime 1.32.0](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.32.0)
 wird als CPU-Laufzeit für Silero mitgeliefert. Die MIT-Lizenz und die Hinweise
 zu weiteren Bestandteilen liegen unter `licenses/onnxruntime.LICENSE` und
 `licenses/onnxruntime.ThirdPartyNotices.txt`.
-
 
 [Layer Shell Qt 5.27.9](https://invent.kde.org/plasma/layer-shell-qt/-/tree/v5.27.9)
 (LGPL-3.0-or-later) vermittelt die fokusfreien Wayland-Flächen. Der fest gepinnte
@@ -162,6 +170,14 @@ und die normale Qt-XDG-Einbindung für reguläre Fenster.
 (GPL-3.0-or-later) wird als separates Programm zum Kopieren auf Wayland
 mitgeliefert. Der fest gepinnte Quellbezug und SHA-256 stehen im Dockerfile;
 die Lizenz liegt unter `licenses/wl-clipboard.LICENSE`.
+
+## iPhone-Entwicklungsclient
+
+Der iPhone-Client bindet für lokale Diktate [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift)
+aus Argmax OSS Swift 1.1.1 ein. Die Paketauflösung führt auch Swift Argument
+Parser 1.8.2. Die [MIT-Lizenzhinweise zu Whisper und WhisperKit](iOS/App/LocalModelLicenses.txt)
+liegen im App-Bundle. Die [Modellverwaltung](docs/ios-local-model.md) dokumentiert
+den separat geladenen Modellstand.
 
 ## Optionales Silero-Modell
 

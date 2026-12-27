@@ -9,8 +9,8 @@ an. Oberfläche und CLI-Diagnosen sind auf Deutsch und Englisch verfügbar.
 
 ## Downloads
 
-- **macOS** [Signiertes DMG herunterladen](https://github.com/DanielMuellerIR/stille_post/releases/latest) für Apple Silicon ab macOS 13. Die [Einrichtung steht unten](#in-fünf-minuten-startklar).
-- **Linux** [0.9.53 herunterladen](https://github.com/DanielMuellerIR/stille_post/releases/tag/v0.9.53) für x86_64. [Installation und Gerätestand](docs/linux.md) beschreiben CachyOS/KDE/Wayland und Linux Mint/Cinnamon/X11.
+- **macOS** [Signiertes DMG herunterladen](https://github.com/DanielMuellerIR/stille_post/releases/latest) für Apple Silicon ab macOS 13. Die [Einrichtung steht unten](#unter-macos-einrichten).
+- **Linux** Die [Linux-Anleitung](docs/linux.md) nennt Pakete für x86_64, Voraussetzungen und Geräteprüfungen für CachyOS/KDE/Wayland und Linux Mint/Cinnamon/X11.
 - **iPhone** Die [Entwicklungs-App](iOS/README.md) nimmt Diktate auf und kann sie über eine gekoppelte HTTPS-Verbindung an den Mac senden. Sie bietet auch Spracherkennung direkt auf dem Gerät.
 
 ## Diktieren unter macOS
@@ -37,12 +37,11 @@ Bei aktivem Stille-Post-Fenster öffnet **⌘⌥H** den Verlauf.
 - Die [Aufbewahrung](docs/aufbewahrung.md) lässt sich unter **Einstellungen → Verlauf** einstellen. Der temporäre Modus unterdrückt den Textverlauf. Fehleraufnahmen haben eine getrennte Regel und vorhandene Einträge behalten ihre bisherige Regel.
 - [Bearbeiten](docs/textkorrektur.md) öffnet den Wortvergleich mit Rohtext, ursprünglicher Ausgabe und bis zu drei früheren Fassungen. **Ins Wörterbuch …** übernimmt bestätigte Schreibweisen. **Neu bereinigen** nutzt den vollständigen Rohtext und die aktuellen Einstellungen. **Neue Fassung übernehmen** speichert das Ergebnis im Verlauf.
 
-## In fünf Minuten startklar
+## Unter macOS einrichten
 
-Das fertige, signierte App-Paket läuft auf **Apple-Silicon-Macs ab macOS 13**.
-Für die aktuelle lokale Ollama-Version ist **macOS 14 oder neuer** erforderlich.
-Ohne Ollama funktioniert die lokale Spracherkennung trotzdem; Stille Post fügt dann
-den unbereinigten Whisper-Text ein.
+Die signierte App läuft auf Apple-Silicon-Macs ab macOS 13. Whisper ist für
+die Spracherkennung zuständig. Ollama kannst du später für die optionale
+Textbereinigung ergänzen. Die Ollama-Downloadseite nennt die Voraussetzungen.
 
 ### 1. Homebrew installieren
 
@@ -57,24 +56,20 @@ brew install whisper-cpp
 Das ist das lokale Spracherkennungsprogramm. Das dazugehörige Sprachmodell lädt
 Stille Post später selbst.
 
-### 3. Ollama installieren und starten
+### 3. Optionale Textbereinigung einrichten
 
 [Ollama für macOS herunterladen](https://ollama.com/download/mac), nach
-`/Applications` verschieben und einmal öffnen. Ollama bereinigt später nur den
-fertigen Text; Audio wird nie an Ollama gesendet.
-
-### 4. Bereinigungsmodell herunterladen
+`/Applications` verschieben und einmal öffnen. Danach das Bereinigungsmodell laden.
 
 ```bash
 ollama pull gemma4:e4b-it-qat
 ```
 
-Das Standardmodell belegt etwa 6 GB auf der Festplatte und passt auf die meisten
-Macs mit 16–32 GB Arbeitsspeicher. Es gewann einen Vergleich lokaler Modelle aus
-Treue und Tempo (siehe [docs/cleanup-model-benchmark.md](docs/cleanup-model-benchmark.md));
-ein diszipliniertes kleines Modell putzt hier besser als die großen.
+Das Modell belegt etwa 6 GB auf der Festplatte. Der [Vergleich der
+Bereinigungsmodelle](docs/cleanup-model-benchmark.md) enthält Messwerte zu
+Worttreue und Laufzeit der geprüften Modelle.
 
-### 5. Stille Post installieren
+### 4. Stille Post installieren
 
 1. Das aktuelle DMG unter
    [GitHub Releases](https://github.com/DanielMuellerIR/stille_post/releases/latest)
@@ -112,19 +107,19 @@ erst nach Zustimmung.
 > erzeugt den Rohtext. `gemma4:e4b-it-qat` entfernt danach Füllwörter, Versprecher und
 > Wiederholungen. Beide laufen lokal.
 
-## Was Stille Post besonders macht
+## Transkription und Textbereinigung
 
 - **Schnell fertig:** Whisper transkribiert schon während der Aufnahme.
 - **Bereinigt ohne umzuschreiben:** Das Sprachmodell entfernt Versprecher und
   Füllwörter, soll den Inhalt aber weder kürzen noch beantworten.
 - **Sicherer Rückfall:** Wirkt das bereinigte Ergebnis unplausibel oder ist der
   Dienst nicht erreichbar, wird der Whisper-Rohtext verwendet.
-- **Lokal und nachvollziehbar:** Audio bleibt immer auf dem Mac. Der Verlauf zeigt
-  Rohtext, Ergebnis und den verwendeten Bereinigungs-Endpunkt.
+- Whisper transkribiert auf dem Mac. Ein eingerichteter Bereinigungsdienst im Netz
+  erhält den fertigen Text. Der Verlauf zeigt Rohtext, Ergebnis und verwendeten Dienst.
 - **Sichtbare Aufnahme:** Overlay, Mikrofonpegel, Menüleisten-Symbol und
   unterschiedliche Klänge zeigen den aktuellen Zustand.
-- **Kein Audio-Müll:** Erfolgreich verarbeitete Aufnahmen werden sofort gelöscht;
-  nach Fehlern bleiben sie für eine erneute Transkription erhalten.
+- Nach erfolgreicher Verarbeitung löscht die App die Aufnahme. Nach einem Fehler
+  bleibt sie entsprechend der [Aufbewahrungsregel](docs/aufbewahrung.md) gespeichert.
 
 ## Wie die kurze Wartezeit entsteht
 
@@ -156,15 +151,12 @@ reproduzierbaren Messwerten.
 
 ### Welches Whisper-Modell?
 
-Bewusst nur zwei — eine lange Modell-Liste schiebt die Entscheidung nur auf dich ab:
+Das Modell wählst du unter **Einstellungen → Spracherkennung**.
 
 | Modell | Größe | Wann |
 |---|---|---|
-| `large-v3-turbo` | ~1,6 GB | **Standard.** Beste Mischung aus Qualität und Tempo. |
-| `large-v3` | ~3,1 GB | Nur, wenn Fremdwörter und Fachbegriffe besser sitzen müssen. Langsamer. |
-
-Kleinere Modelle gibt es nicht: Schlechtere Erkennung will niemand, und so groß ist
-Turbo nicht.
+| `large-v3-turbo` | ~1,6 GB | Standard und schnelleres der beiden Modelle. |
+| `large-v3` | ~3,1 GB | Langsamer. Kann helfen, wenn das Standardmodell Fremdwörter oder Fachbegriffe schlecht erkennt. |
 
 ## Konfiguration
 
@@ -191,6 +183,7 @@ Die wichtigsten Schalter:
 | `audio` | `inputDeviceUID`, `inputDeviceName` | ausgewähltes Mikrofon; leere UID folgt dem macOS-Systemstandard. Die UI speichert die stabile CoreAudio-UID, der Name dient nur der verständlichen Anzeige |
 | `whisper` | `language` | `"auto"` oder fest z. B. `"de"`. **Empfehlung: Festnageln.** Bei `auto` rät Whisper die Sprache pro Sprech-Segment und übersetzt bei Fehl-Erkennung ungefragt |
 | `cleanup` | `enabled` | Bereinigung an/aus |
+| `cleanup` | `localOnly` | Bei `true` erhalten nur numerische Loopback-Adressen den Text, auch bei Ausweichdiensten. [Lokale Verarbeitung](docs/diktierprofile.md#ausschließlich-lokale-verarbeitung) |
 | `cleanup` | `provider` | `"ollama"` (lokal/eigenes Netz) oder `"openai"` (Cloud, nur Text) |
 | `cleanup` | `model` | Ollama-Modellname |
 | `cleanup` | `ollamaURL` | Ollama-Endpoint; darf auch ein anderer Rechner im eigenen Netz sein |
@@ -215,27 +208,26 @@ iPhone sperren und in der Nähe stabil ablegen, dann die Geräteliste in Stille 
 aktualisieren. Für lange Diktate ist eine USB-Verbindung zuverlässiger als die
 kabellose Verbindung.
 
-Cloud-Bereinigung einrichten (Beispiel, funktioniert mit jedem OpenAI-kompatiblen
-Anbieter):
+So kann die Konfiguration für einen OpenAI-kompatiblen Bereinigungsdienst aussehen.
+Der Dienst erhält den transkribierten Text.
 
 ```jsonc
 "cleanup": {
+  "localOnly": false,
   "provider": "openai",
   "remote": { "baseURL": "https://api.example.com/v1", "model": "modell-name" }
 }
 ```
 
-Der API-Key kommt **nicht** in die Datei, sondern in den Schlüsselbund
+Speichere den API-Schlüssel im Schlüsselbund
 (`stillepost-cli set-cleanup-key`) oder in die Umgebungsvariable
 `STILLEPOST_CLEANUP_API_KEY`.
 
 ### Bereinigung auf einem anderen Rechner (mit Fallback)
 
-Auf einem RAM-knappen Laptop lohnt es sich, die Bereinigung an einen anderen Rechner
-im eigenen Netz abzugeben — nicht für ein „größeres" Modell (für diese enge Aufgabe
-putzt ein diszipliniertes kleines Modell sogar besser, siehe Benchmark), sondern damit
-der Laptop seine ~6 GB RAM frei behält. Dort läuft dasselbe `gemma4:e4b-it-qat`; lokal
-bleibt dasselbe Modell als Fallback.
+Ollama kann auf einem anderen Rechner im eigenen Netz laufen. Solange dieser
+Dienst erreichbar ist, benötigt der Mac dafür weniger Arbeitsspeicher. Ein
+lokales Modell kann als Ausweichdienst eingerichtet werden.
 
 **Auf dem bedienenden Rechner** (er braucht selbst kein Stille Post):
 
@@ -279,9 +271,10 @@ fast verzögerungsfrei das lokale Ollama):
 }
 ```
 
-Über das eigene Netz geht dabei nur transkribierter TEXT, nie Audio — die
-Spracherkennung läuft immer auf dem Rechner, auf dem du diktierst. Welcher Endpoint
-zum Zug kam, zeigt `stillepost-cli cleanup` an und das Verlaufsfenster.
+Der Bereinigungsdienst erhält den transkribierten Text. Whisper läuft auf dem
+Mac für Mac-Diktate und für Aufnahmen, die du mit der iPhone-App ausdrücklich
+an die Brücke sendest. `stillepost-cli cleanup` und das Verlaufsfenster zeigen
+den verwendeten Bereinigungsdienst.
 
 ## Diktat vom iPhone (Heimnetz)
 
@@ -305,35 +298,31 @@ beschreibt die Erkennung auf dem Gerät und die offenen iPhone-Prüfungen.
 
 ## Steuerbar ohne GUI
 
-Die komplette Pipeline ist mit derselben Logik und Konfiguration per CLI nutzbar:
+Die CLI steckt im App-Bundle. Das Beispiel verwendet den üblichen Installationspfad.
 
 ```bash
-stillepost-cli doctor                  # prüft Abhängigkeiten (Exit-Code 0 = bereit)
-stillepost-cli install-model           # Whisper-Modell laden (setzt Abbrüche fort)
-stillepost-cli transcribe datei.wav    # WAV -> bereinigter Text auf stdout
-stillepost-cli transcribe datei.wav --raw
-stillepost-cli cleanup "roher text"    # nur Bereinigung ("-" liest stdin)
-stillepost-cli history list --json
-stillepost-cli history clear
-stillepost-cli bridge status           # Netzwerkzugang: Zustand, Adresse, Grenzen
-stillepost-cli bridge token            # Zugangs-Token in die Zwischenablage
-stillepost-cli bridge serve            # Netzwerkzugang im Vordergrund betreiben
-stillepost-cli set-cleanup-key         # API-Key aus stdin in den Schlüsselbund
+cli=/Applications/StillePost.app/Contents/MacOS/stillepost-cli
+"$cli" doctor
+"$cli" install-model           # Whisper-Modell laden (setzt Abbrüche fort)
+"$cli" transcribe datei.wav    # WAV -> bereinigter Text auf stdout
+"$cli" transcribe datei.wav --raw
+printf '%s' "roher Text" | "$cli" cleanup - # Text über stdin lesen
+"$cli" history list --json
+"$cli" history clear
+"$cli" bridge status           # Netzwerkzugang: Zustand, Adresse, Grenzen
+"$cli" bridge token            # Zugangs-Token in die Zwischenablage
+"$cli" bridge serve            # Netzwerkzugang im Vordergrund betreiben
+"$cli" set-cleanup-key         # API-Key aus stdin in den Schlüsselbund
 ```
 
-Diagnosen gehen nach stderr, Ergebnisse nach stdout, Fehler liefern einen Exit-Code
-≠ 0. Die CLI steckt im App-Bundle und liegt nicht automatisch im PATH:
-
-```bash
-sudo ln -sf /Applications/StillePost.app/Contents/MacOS/stillepost-cli \
-            /usr/local/bin/stillepost-cli
-```
-
-Ohne Verlinkung funktioniert auch
-`/Applications/StillePost.app/Contents/MacOS/stillepost-cli doctor`. Mit
-`STILLEPOST_CONFIG` lässt sich eine alternative Konfigurationsdatei angeben.
+Diagnosen gehen nach stderr und Ergebnisse nach stdout. Bei einem Fehler liefert
+die CLI einen Exitcode ungleich null. Mit `STILLEPOST_CONFIG` kannst du eine
+andere Konfigurationsdatei angeben.
 
 ## Entwicklung & Tests
+
+Für den Bau der macOS-App brauchst du Swift 6.2 oder neuer. Für die anderen
+Plattformen siehe [Linux-Anleitung](docs/linux.md) und [iPhone-Anleitung](iOS/README.md).
 
 ```bash
 git clone https://github.com/DanielMuellerIR/stille_post.git
@@ -362,7 +351,7 @@ neue `.icns` dann mitcommitten. Voraussetzung: `rsvg-convert`
 Der Sparkle-Feed und seine Release-Automation sind in
 [`docs/sparkle-release.md`](docs/sparkle-release.md) beschrieben.
 
-## Status
+## Lizenz
 
-Früh, aber benutzbar. Geplant: Vergleichs-Benchmark (Qualität und Latenz) gegen
-andere lokale Diktat-Tools und Cloud-Dienste.
+[MIT](LICENSE). Die [Drittanbieterhinweise](THIRD-PARTY.md) nennen Komponenten
+und Modelle. Quellversion **0.9.58**. [Änderungsprotokoll](CHANGELOG.md).
