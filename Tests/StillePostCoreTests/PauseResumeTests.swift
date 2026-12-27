@@ -251,7 +251,7 @@ final class PauseResumeTests: XCTestCase {
     }
 
     @MainActor
-    func testTestPreflightNeverStartsAudioForChangedBusyOrMissingInput() throws {
+    func testTestPreflightNeverStartsAudioForChangedBusyOrMissingInput() async throws {
         let f = try PauseFixture()
         defer { f.dispose() }
         let session = TestDictationSession(engine: f.engine)
