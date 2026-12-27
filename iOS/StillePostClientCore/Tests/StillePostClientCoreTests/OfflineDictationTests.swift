@@ -28,7 +28,11 @@ import XCTest
     }
 
     func testLongSpeechKeepsOrderAndBoundedWindowsWithoutWordRewriting() throws {
-        let samples = (0..<(65 * 16_000)).map { Float($0) / Float(65 * 16_000) * 0.5 + 0.02 }
+        let sampleCount = 65 * 16_000
+        let samples: [Float] = (0..<sampleCount).map { index in
+            let position = Float(index) / Float(sampleCount)
+            return position * 0.5 + 0.02
+        }
         let chunks = try OfflineSpeech.segments(samples)
         XCTAssertEqual(chunks.count, 3)
         XCTAssertTrue(chunks.allSatisfy { $0.count <= 30 * 16_000 })
