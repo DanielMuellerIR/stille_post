@@ -10,6 +10,13 @@ Messwerte, verworfene Alternativen, Fallstricke — steht im jeweils genannten
 Commit; hier steht nur, was sich für den Nutzer geändert hat. Ab 0.8.2 wird die
 Datei mit dem Versions-Bump fortgeschrieben.
 
+## [0.9.62] — 2026-12-28
+
+### Korrigiert
+
+- Das Linux-Paket enthält den vollständigen MIT-Lizenztext für Ollama.
+- Das macOS-App-Bundle enthält die Projektlizenz.
+
 ## [0.9.58] — 2026-11-21
 
 ### Korrigiert
