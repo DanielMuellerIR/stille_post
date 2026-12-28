@@ -19,6 +19,8 @@ class ModelSetupTests(unittest.TestCase):
             model = b"synthetic existing model"
             driver = """
 import fcntl, pathlib, runpy, sys
+# run_path übernimmt im Gegensatz zum direkten Aufruf nicht das Skriptverzeichnis.
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).resolve().parent))
 setup = runpy.run_path(sys.argv[1])
 prepare = setup['install_whisper']
 def unexpected_download(_):
@@ -37,6 +39,7 @@ prepare(pathlib.Path(sys.argv[2]))
                 with subprocess.Popen(
                     [
                         sys.executable,
+                        "-B",
                         "-c",
                         driver,
                         str(script),
@@ -50,7 +53,10 @@ prepare(pathlib.Path(sys.argv[2]))
                 ) as child:
                     try:
                         self.assertTrue(select.select([child.stdout], [], [], 5)[0])
-                        self.assertEqual(child.stdout.readline().strip(), "waiting")
+                        message = child.stdout.readline()
+                        if not message:
+                            self.fail(child.communicate(timeout=5)[1])
+                        self.assertEqual(message.strip(), "waiting")
                         self.assertIsNone(child.poll())
                         target.write_bytes(model)
                         fcntl.flock(lock, fcntl.LOCK_UN)
