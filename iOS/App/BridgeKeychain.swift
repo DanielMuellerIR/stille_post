@@ -3,11 +3,17 @@ import Security
 import StillePostClientCore
 
 actor BridgeKeychain {
+    private static let productionService = "io.github.danielmuellerir.stillepost.ios.bridge"
     private let service: String
-    init(testPairingID: UUID? = nil) {
-        let productionService = "io.github.danielmuellerir.stillepost.ios.bridge"
-        service = testPairingID.map { productionService + ".uitest." + $0.uuidString } ?? productionService
+    init() {
+        service = Self.productionService
     }
+
+#if DEBUG
+    init(testPairing: Bool) {
+        service = testPairing ? Self.productionService + ".uitest" : Self.productionService
+    }
+#endif
 
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,

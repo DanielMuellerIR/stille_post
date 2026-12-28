@@ -1,5 +1,8 @@
 #include "app_controller.h"
+#include "desktop_entry.h"
 #include <LayerShellQt/Window>
+#include <QFileInfo>
+#include <QProcessEnvironment>
 #include <QSoundEffect>
 #include <cmath>
 #include <qrencode.h>
@@ -1185,18 +1188,17 @@ void AppController::setAutostart(bool enabled) {
     QFile::remove(path);
     return;
   }
-  // Fester installierter Launcher statt einer beim nächsten Update veralteten
-  // Bundle-Adresse.
-  auto launcher = QDir::homePath() + "/.local/bin/stillepost";
-  launcher.replace("\\", "\\\\")
-      .replace("\"", "\\\"")
-      .replace("`", "\\`")
-      .replace("$", "\\$");
+  auto command = installedDesktopExec(
+      QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
+      "/applications/io.github.danielmuellerir.stillepost.desktop");
+  if (command.isEmpty()) {
+    notice("Der installierte Starter für Stille Post wurde nicht gefunden.", true);
+    return;
+  }
   QSaveFile file(path);
   if (file.open(QIODevice::WriteOnly)) {
-    file.write(("[Desktop Entry]\nType=Application\nName=Stille Post\nExec=\"" +
-                launcher + "\" --background\nTerminal=false\n")
-                   .toUtf8());
+    file.write("[Desktop Entry]\nType=Application\nName=Stille Post\nExec=" +
+               command + " --background\nTerminal=false\n");
     if (!file.commit())
       notice("Autostart konnte nicht gespeichert werden.", true);
   } else
@@ -1220,6 +1222,21 @@ void AppController::checkUpdates(bool silent) {
   if (updating)
     return;
   auto process = new QProcess(this);
+  // Das System-Python verwendet die Hostbibliotheken. Der Updater setzt den
+  // Paketpfad separat für sein mitgeliefertes OpenSSL.
+  auto environment = QProcessEnvironment::systemEnvironment();
+  auto libraryPath = environment.value("LD_LIBRARY_PATH");
+  auto firstPath = libraryPath.section(':', 0, 0);
+  auto bundled = QFileInfo(executable("../lib")).canonicalFilePath();
+  if (!bundled.isEmpty() &&
+      QFileInfo(firstPath).canonicalFilePath() == bundled) {
+    auto separator = libraryPath.indexOf(':');
+    if (separator < 0)
+      environment.remove("LD_LIBRARY_PATH");
+    else
+      environment.insert("LD_LIBRARY_PATH", libraryPath.mid(separator + 1));
+  }
+  process->setProcessEnvironment(environment);
   auto operation = std::make_shared<QString>("check");
   connect(
       process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,

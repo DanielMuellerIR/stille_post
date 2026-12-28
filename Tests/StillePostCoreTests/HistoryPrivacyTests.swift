@@ -224,6 +224,47 @@ final class HistoryPrivacyTests: XCTestCase {
     }
 
     @MainActor
+    func testCancelledPrivateRetryFinishesCommitWithoutPreview() async throws {
+        for shutdown in [false, true] {
+            let base = directory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let writer = HistoryStore(baseDir: base)
+            var entry = try audioEntry(writer, text: marker)
+            entry.storesText = false
+            try writer.append(entry)
+            let audio = try XCTUnwrap(writer.audioURL(for: entry))
+            let audioName = audio.lastPathComponent
+            let committed = XCTestExpectation(description: "Privater Retry mit Audioverweis gespeichert")
+            let resumeWrite = DispatchSemaphore(value: 0)
+            let history = HistoryStore(baseDir: base) { data, url in
+                try data.write(to: url, options: .atomic)
+                if String(decoding: data, as: UTF8.self).contains(audioName) {
+                    committed.fulfill()
+                    guard resumeWrite.wait(timeout: .now() + 5) == .success else {
+                        throw POSIXError(.ETIMEDOUT)
+                    }
+                }
+            }
+            let engine = retryEngine(history: history)
+            engine.onPrivateRetryResult = { _ in
+                XCTFail("Ein beendeter Auftrag darf keine private Vorschau öffnen.")
+            }
+            let task = Task { try await engine.retry(entry: entry) }
+            await awaitTestExpectations([committed], timeout: 5)
+            let terminated = shutdown ? engine.shutdown() : nil
+            if !shutdown { task.cancel() }
+            resumeWrite.signal()
+            let result = try await task.value
+            await terminated?.value
+
+            XCTAssertEqual(result.status, "ok")
+            XCTAssertNil(result.audioFileName)
+            XCTAssertTrue(try writer.list().isEmpty)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: audio.path))
+        }
+    }
+
+    @MainActor
     func testPolicyChangeDoesNotAlterActiveProcessing() async throws {
         let base = directory()
         defer { try? FileManager.default.removeItem(at: base) }

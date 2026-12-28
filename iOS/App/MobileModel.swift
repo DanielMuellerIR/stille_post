@@ -30,6 +30,9 @@ import UniformTypeIdentifiers
     private var actionGeneration = UUID()
     private let configurationKey: String
     let usesTestPairing: Bool
+#if DEBUG
+    private var resetTestPairingOnLoad = true
+#endif
 
     var busy: Bool {
         pendingAction || [.permission, .recording, .sending, .transcribing, .stopping, .cleaning].contains(state.phase)
@@ -48,17 +51,20 @@ import UniformTypeIdentifiers
         offline: (any OfflineDictating)? = nil
     ) {
         self.bridge = bridge
+        let savedMode = UserDefaults.standard.string(forKey: "dictation.mode")
+            .flatMap(DictationMode.init(rawValue:)) ?? .mac
 #if DEBUG
-        let testPairingID = ProcessInfo.processInfo.environment["STILLEPOST_MOBILE_TEST_PAIRING_ID"]
-            .flatMap(UUID.init(uuidString:))
+        let testPairing = ProcessInfo.processInfo.environment["STILLEPOST_MOBILE_TEST_PAIRING"] == "1"
+        keychain = BridgeKeychain(testPairing: testPairing)
+        configurationKey = testPairing ? "bridge.configuration.uitest" : "bridge.configuration"
+        usesTestPairing = testPairing
+        let mode = testPairing ? .mac : savedMode
 #else
-        let testPairingID: UUID? = nil
+        keychain = BridgeKeychain()
+        configurationKey = "bridge.configuration"
+        usesTestPairing = false
+        let mode = savedMode
 #endif
-        keychain = BridgeKeychain(testPairingID: testPairingID)
-        usesTestPairing = testPairingID != nil
-        configurationKey = testPairingID.map { "bridge.configuration.uitest." + $0.uuidString } ?? "bridge.configuration"
-        let mode = testPairingID != nil ? .mac
-            : UserDefaults.standard.string(forKey: "dictation.mode").flatMap(DictationMode.init(rawValue:)) ?? .mac
         let language =
             UserDefaults.standard.string(forKey: "dictation.language").flatMap(DictationLanguage.init(rawValue:)) ?? .de
         session = DictationSession(
@@ -77,6 +83,13 @@ import UniformTypeIdentifiers
         guard !busy else { return }
         pendingAction = true
         do {
+#if DEBUG
+            // Ein abgebrochener Gerätetest darf keinen neuen Eintrag anhäufen.
+            if usesTestPairing, resetTestPairingOnLoad {
+                try await keychain.delete()
+                resetTestPairingOnLoad = false
+            }
+#endif
             var credentials = try await keychain.load()
 #if DEBUG
             if credentials == nil, usesTestPairing {
@@ -115,8 +128,7 @@ import UniformTypeIdentifiers
         do {
             _ = try configuration.endpoint()
             let newToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-            let stored = try? await keychain.load()
-            let chosenToken = newToken.isEmpty ? stored?.token ?? "" : newToken
+            let chosenToken = newToken.isEmpty ? try await keychain.load()?.token ?? "" : newToken
             guard !chosenToken.isEmpty, chosenToken.utf8.count <= 256,
                 chosenToken.utf8.allSatisfy({ $0 >= 0x21 && $0 <= 0x7e })
             else { throw ClientFailure.missingToken }

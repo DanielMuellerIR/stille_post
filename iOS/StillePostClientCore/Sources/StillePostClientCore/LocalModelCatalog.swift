@@ -62,6 +62,7 @@ public struct LocalModelCatalog: Codable, Equatable, Sendable {
         for file in files {
             let components = file.path.split(separator: "/", omittingEmptySubsequences: false)
             guard !components.isEmpty, components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+                  !components.contains(where: { isModelDownloadReplacementName(String($0)) }),
                   !file.path.contains("\\"), !file.path.hasSuffix(".part"), file.path.utf8.count <= 256,
                   file.path.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 47, 95].contains($0) }),
                   file.size > 0, file.size <= 2_000_000_000, Self.isHex(file.sha256, length: 64),

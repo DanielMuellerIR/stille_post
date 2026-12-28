@@ -124,7 +124,7 @@ import XCTest
         }
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE"]
-        app.launchEnvironment["STILLEPOST_MOBILE_TEST_PAIRING_ID"] = UUID().uuidString
+        app.launchEnvironment["STILLEPOST_MOBILE_TEST_PAIRING"] = "1"
         app.launch()
         defer { showHome() }
         XCTAssertTrue(app.buttons["dictation.primary"].waitForExistence(timeout: 10))

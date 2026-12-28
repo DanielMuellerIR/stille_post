@@ -12,18 +12,15 @@ import tempfile
 import time
 import urllib.request
 
+from update import data_home
+
 REVISION = "5359861c739e955e79d9a303bcbc70fb988958b1"
 WHISPER_SHA = "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69"
 WHISPER_BYTES = 1624555275
 WHISPER_LARGE_SHA = "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"
 GEMMA_SHA = "ee665637121887cf3befff38abbb1be4ee117c7db867d97a67e29049ecd7e15f"
 bundle = pathlib.Path(__file__).resolve().parent
-root = (
-    pathlib.Path(
-        os.environ.get("XDG_DATA_HOME", str(pathlib.Path.home() / ".local/share"))
-    )
-    / "stillepost"
-)
+root = data_home() / "stillepost"
 
 
 def digest(path):

@@ -1,6 +1,12 @@
 #!/bin/sh
 set -eu
 app_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+case "$app_dir" in
+    *:*|*';'*)
+        printf '%s\n' 'Der Programmpfad darf weder Doppelpunkt noch Semikolon enthalten.' >&2
+        exit 1
+        ;;
+esac
 export LD_LIBRARY_PATH="$app_dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export QT_PLUGIN_PATH="$app_dir/plugins"
 export QT_MEDIA_BACKEND=ffmpeg

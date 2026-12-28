@@ -385,8 +385,8 @@ public struct Config: Codable, Equatable, Sendable {
             return URL(fileURLWithPath: expandPath(override))
         }
 #if os(Linux)
-        let root = ProcessInfo.processInfo.environment["XDG_DATA_HOME"] ?? "~/.local/share"
-        return URL(fileURLWithPath: expandPath(root)).appendingPathComponent("stillepost")
+        return LinuxInstallation.xdgDirectory("XDG_DATA_HOME", fallback: ".local/share")
+            .appendingPathComponent("stillepost")
 #else
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("StillePost")
@@ -400,8 +400,8 @@ public struct Config: Codable, Equatable, Sendable {
             return URL(fileURLWithPath: expandPath(override))
         }
 #if os(Linux)
-        let root = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"] ?? "~/.config"
-        return URL(fileURLWithPath: expandPath(root)).appendingPathComponent("stillepost/config.json")
+        return LinuxInstallation.xdgDirectory("XDG_CONFIG_HOME", fallback: ".config")
+            .appendingPathComponent("stillepost/config.json")
 #else
         return appSupportDir.appendingPathComponent("config.json")
 #endif

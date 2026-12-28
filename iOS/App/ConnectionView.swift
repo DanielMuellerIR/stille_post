@@ -49,7 +49,13 @@ struct ConnectionView: View {
                 if model.hasToken {
                     Section {
                         Button("connection.forget", role: .destructive) {
-                            Task { await model.forgetConnection(); address = model.configuration.address; token = ""; fingerprint = ""; saved = false }
+                            Task {
+                                await model.forgetConnection()
+                                address = model.configuration.address
+                                fingerprint = model.configuration.fingerprint ?? ""
+                                token = ""
+                                saved = false
+                            }
                         }.disabled(model.busy)
                     }
                 }

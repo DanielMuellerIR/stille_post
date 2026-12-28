@@ -9,6 +9,7 @@ import os
 import pathlib
 import platform
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -21,15 +22,25 @@ import urllib.request
 PRODUCT = "io.github.danielmuellerir.stillepost"
 FEED = "https://danielmuellerir.github.io/stille_post/linux/stable.json"
 MAX_PACKAGE = 1024 * 1024 * 1024
+WORK_NAME = re.compile(r"\.(?:install|update)-(?:[a-z0-9_]{8}|[a-f0-9]{16})")
 
 
 class UpdateError(Exception):
     pass
 
 
+def data_home():
+    configured = pathlib.Path(os.environ.get("XDG_DATA_HOME", ""))
+    return configured if configured.is_absolute() else pathlib.Path.home() / ".local/share"
+
+
 def install_root():
-    data_home = os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local/share"
-    return (pathlib.Path(data_home) / "stillepost/app").resolve()
+    return (data_home() / "stillepost/app").resolve()
+
+
+def check_library_path(path):
+    if any(separator in str(path) for separator in ":;"):
+        raise UpdateError("Der Programmpfad darf weder Doppelpunkt noch Semikolon enthalten.")
 
 
 def valid_version(version):
@@ -42,12 +53,14 @@ def valid_version(version):
 
 @contextmanager
 def update_lock(root):
+    root = pathlib.Path(root).resolve()
     descriptor = os.open(root / ".update-lock", os.O_CREAT | os.O_RDWR, 0o600)
     try:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise UpdateError("Eine andere Aktualisierung läuft bereits.") from None
+        retry_workspace_cleanup(root)
         recover_pending_install(root)
         yield
     finally:
@@ -85,23 +98,99 @@ def write_pending_install(root, work, entry):
     os.replace(marker, root / ".pending-install")
 
 
+def remove_install_tree(path):
+    try:
+        shutil.rmtree(path)
+    except PermissionError:
+        # Paketordner können nur lesbar sein. Aufräumen berührt allein den
+        # geprüften Arbeitsbaum, Symlinks im Paket bleiben unverfolgt.
+        def stop_walk(error):
+            raise error
+
+        path.chmod(0o700, follow_symlinks=False)
+        for directory, folders, _ in os.walk(path, onerror=stop_walk):
+            for name in folders:
+                child = pathlib.Path(directory) / name
+                if not child.is_symlink():
+                    child.chmod(0o700, follow_symlinks=False)
+        shutil.rmtree(path)
+
+
+def warn_cleanup():
+    print("Ein temporärer Installationsrest konnte nicht vollständig entfernt werden.",
+          file=sys.stderr)
+
+
 @contextmanager
 def install_workspace(root, prefix):
-    work = pathlib.Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+    while True:
+        work = root / (prefix + secrets.token_hex(8))
+        try:
+            work.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        break
     identity = installed_identity(work)
     try:
         write_pending_install(root, work, {"work": work.name, "work_identity": identity})
     except OSError:
-        if installed_identity(work) == identity:
-            shutil.rmtree(work)
+        try:
+            if installed_identity(work) == identity:
+                remove_install_tree(work)
+        except OSError:
+            warn_cleanup()
         raise
     try:
         yield work
-    finally:
-        recover_pending_install(root)
+    except BaseException:
+        try:
+            recover_pending_install(root)
+        except (OSError, UpdateError):
+            warn_cleanup()
+        raise
+    else:
+        try:
+            recover_pending_install(root)
+        except OSError:
+            warn_cleanup()
+
+
+def verified_directory(path, identity):
+    if (
+        not isinstance(identity, dict)
+        or type(identity.get("device")) is not int
+        or type(identity.get("inode")) is not int
+    ):
+        raise UpdateError("Installationsrest kann nicht geprüft werden.")
+    if not os.path.lexists(path):
+        return None
+    if installed_identity(path) != {"device": identity["device"], "inode": identity["inode"]}:
+        raise UpdateError("Installationsrest hat sich inzwischen geändert.")
+    return path
+
+def verified_workspace(root, entry):
+    name = entry.get("work")
+    if not isinstance(name, str) or WORK_NAME.fullmatch(name) is None:
+        raise UpdateError("Installationsrest kann nicht geprüft werden.")
+    return verified_directory(root / name, entry.get("work_identity"))
+
+
+def retry_workspace_cleanup(root):
+    for marker in root.glob(".cleanup-*"):
+        try:
+            entry = json.loads(marker.read_text())
+            if not isinstance(entry, dict) or marker.name != ".cleanup-" + str(entry.get("work")):
+                raise UpdateError("Installationsrest kann nicht geprüft werden.")
+            work = verified_workspace(root, entry)
+            if work is not None:
+                remove_install_tree(work)
+            marker.unlink()
+        except (OSError, ValueError, UpdateError):
+            warn_cleanup()
 
 
 def recover_pending_install(root):
+    root = pathlib.Path(root).resolve()
     journal = root / ".pending-install"
     try:
         entry = json.loads(journal.read_text())
@@ -112,25 +201,7 @@ def recover_pending_install(root):
     if not isinstance(entry, dict) or ("version" not in entry and "work" not in entry):
         raise UpdateError("Installationsrest kann nicht geprüft werden.")
 
-    def verified_directory(path, identity):
-        if (
-            not isinstance(identity, dict)
-            or type(identity.get("device")) is not int
-            or type(identity.get("inode")) is not int
-        ):
-            raise UpdateError("Installationsrest kann nicht geprüft werden.")
-        if not os.path.lexists(path):
-            return None
-        if installed_identity(path) != {"device": identity["device"], "inode": identity["inode"]}:
-            raise UpdateError("Installationsrest hat sich inzwischen geändert.")
-        return path
-
-    work = None
-    if "work" in entry:
-        name = entry["work"]
-        if not isinstance(name, str) or re.fullmatch(r"\.(?:install|update)-[a-z0-9_]{8}", name) is None:
-            raise UpdateError("Installationsrest kann nicht geprüft werden.")
-        work = verified_directory(root / name, entry.get("work_identity"))
+    work = verified_workspace(root, entry) if "work" in entry else None
 
     destination = None
     if "version" in entry:
@@ -146,10 +217,23 @@ def recover_pending_install(root):
         if active != candidate and previous != candidate.name:
             destination = verified_directory(candidate, entry)
 
-    for leftover in (destination, work):
-        if leftover is not None:
-            shutil.rmtree(leftover)
-    journal.unlink()
+    if destination is not None:
+        remove_install_tree(destination)
+    if work is not None:
+        try:
+            remove_install_tree(work)
+        except OSError:
+            # Die Aktivierung ist abgeschlossen. Den Arbeitsbaum unabhängig
+            # vom Aktivierungsjournal beim nächsten Zugriff erneut bereinigen.
+            journal.replace(root / (".cleanup-" + work.name))
+            warn_cleanup()
+            return
+    try:
+        journal.unlink()
+    except OSError:
+        # Die Version ist entweder aktiv geblieben oder der Rückbau ist
+        # abgeschlossen. Ein veraltetes Journal darf Rollback nicht sperren.
+        warn_cleanup()
 
 
 class Redirects(urllib.request.HTTPRedirectHandler):
@@ -230,6 +314,7 @@ class Updater:
             ],
             capture_output=True,
             timeout=5,
+            env=self._bundle_environment(self.bundle),
         )
         if result.returncode:
             raise UpdateError("Update-Signatur ist ungültig.")
@@ -324,6 +409,7 @@ class Updater:
         root = self.bundle.parent
         if root != install_root():
             raise UpdateError("Bitte das Update über die installierte App starten.")
+        check_library_path(root)
         with update_lock(root):
             activation = self.activation()
             if activation is None:
@@ -355,7 +441,7 @@ class Updater:
                 # Das nächste Update muss weiterhin demselben Vertrauensanker folgen.
                 if (stage / "update-public.pem").read_bytes() != self.key.read_bytes():
                     raise UpdateError("Unbestätigter Schlüsselwechsel.")
-                env = dict(os.environ, LD_LIBRARY_PATH=str(stage / "lib"))
+                env = self._bundle_environment(stage)
                 subprocess.run(
                     [str(stage / "bin/stillepost-linux"), "--version"],
                     env=env,
@@ -386,6 +472,7 @@ class Updater:
         if not valid_version(version):
             raise UpdateError("Ungültige Version.")
         root = install_root()
+        check_library_path(root)
         root.mkdir(parents=True, exist_ok=True)
         with update_lock(root):
             destination = root / version
@@ -401,24 +488,28 @@ class Updater:
                 # Launcher, Desktop-Eintrag oder Modell-Setup können nach der
                 # Aktivierung abbrechen. Dasselbe aktive Paket bleibt erhalten.
                 self._probe_local_bundle(destination)
-                return {"installed": True, "version": version, "resumed": True}
+                return {"installed": True, "version": version, "resumed": True, "root": str(root)}
 
             with install_workspace(root, ".install-") as work:
                 stage = work / "app"
                 shutil.copytree(self.bundle, stage, symlinks=True)
                 self._probe_local_bundle(stage)
                 self._publish(stage, destination)
-        return {"installed": True, "version": version}
+        return {"installed": True, "version": version, "root": str(root)}
 
     @staticmethod
-    def _probe_local_bundle(bundle):
+    def _bundle_environment(bundle):
+        check_library_path(bundle)
         library_path = str(bundle / "lib")
         if os.environ.get("LD_LIBRARY_PATH"):
             library_path += ":" + os.environ["LD_LIBRARY_PATH"]
-        env = dict(os.environ, LD_LIBRARY_PATH=library_path)
+        return dict(os.environ, LD_LIBRARY_PATH=library_path)
+
+    @staticmethod
+    def _probe_local_bundle(bundle):
         subprocess.run(
             [str(bundle / "bin/stillepost-linux"), "--version"],
-            env=env,
+            env=Updater._bundle_environment(bundle),
             stdout=subprocess.DEVNULL,
             check=True,
             timeout=15,
@@ -499,13 +590,20 @@ class Updater:
 
         # Der Vorgänger bleibt für beide Versionen lesbar, falls der zweite
         # Austausch scheitert oder der Prozess vorher abbricht.
-        with tempfile.TemporaryDirectory(prefix=".activation-", dir=root) as temp:
-            metadata = pathlib.Path(temp) / "previous-version"
-            metadata.write_text(json.dumps(versions) + "\n")
-            link = pathlib.Path(temp) / "current"
-            link.symlink_to(version)
-            os.replace(metadata, root / "previous-version")
-            os.replace(link, current)
+        switched = False
+        try:
+            with tempfile.TemporaryDirectory(prefix=".activation-", dir=root) as temp:
+                metadata = pathlib.Path(temp) / "previous-version"
+                metadata.write_text(json.dumps(versions) + "\n")
+                link = pathlib.Path(temp) / "current"
+                link.symlink_to(version)
+                os.replace(metadata, root / "previous-version")
+                os.replace(link, current)
+                switched = True
+        except OSError:
+            if not switched:
+                raise
+            warn_cleanup()
 
     def rollback(self, activation=None):
         if activation is None:

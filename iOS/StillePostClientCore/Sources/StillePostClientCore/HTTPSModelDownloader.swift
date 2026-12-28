@@ -1,6 +1,13 @@
 import Darwin
 import Foundation
 
+let modelDownloadReplacementPrefix = ".model-download-"
+
+func isModelDownloadReplacementName(_ name: String) -> Bool {
+    name.lowercased().hasPrefix(modelDownloadReplacementPrefix) &&
+        UUID(uuidString: String(name.dropFirst(modelDownloadReplacementPrefix.count))) != nil
+}
+
 public struct HTTPSModelDownloader: LocalModelDownloading, @unchecked Sendable {
     private let configuration: URLSessionConfiguration
 
@@ -111,7 +118,7 @@ private final class ModelDownloadOperation: NSObject, URLSessionDataDelegate, @u
         if offset == 0, received > 0 {
             // Die vorherige Teildatei bleibt nutzbar, bis die Vollantwort sie einholt.
             let replacement = destination.deletingLastPathComponent().appendingPathComponent(
-                ".model-download-\(UUID().uuidString)"
+                modelDownloadReplacementPrefix + UUID().uuidString
             )
             guard FileManager.default.createFile(atPath: replacement.path, contents: nil,
                 attributes: [.posixPermissions: 0o600]) else {
@@ -119,8 +126,15 @@ private final class ModelDownloadOperation: NSObject, URLSessionDataDelegate, @u
             }
             fullResponseFile = replacement
             do {
-                try handle?.close()
-                handle = try FileHandle(forWritingTo: replacement)
+                let next = try FileHandle(forWritingTo: replacement)
+                let previous = handle
+                handle = nil
+                do { try previous?.close() }
+                catch {
+                    try? next.close()
+                    throw error
+                }
+                handle = next
                 existingBytes = received
                 received = 0
             } catch { failure = .storage; completionHandler(.cancel); return }
@@ -144,17 +158,17 @@ private final class ModelDownloadOperation: NSObject, URLSessionDataDelegate, @u
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        do {
-            if let handle {
-                if fullResponseFile != nil, failure == nil, received >= existingBytes {
-                    try handle.synchronize()
-                }
-                try handle.close()
+        if let opened = handle {
+            handle = nil
+            if accepted, fullResponseFile != nil, failure == nil, received >= existingBytes {
+                do { try opened.synchronize() }
+                catch { failure = .storage }
             }
-        } catch { failure = .storage }
-        handle = nil
+            do { try opened.close() }
+            catch { failure = .storage }
+        }
         if let replacement = fullResponseFile {
-            if failure == nil, received >= existingBytes {
+            if accepted, failure == nil, received >= existingBytes {
                 let moved = replacement.withUnsafeFileSystemRepresentation { source in
                     destination.withUnsafeFileSystemRepresentation { target -> Bool in
                         guard let source, let target else { return false }

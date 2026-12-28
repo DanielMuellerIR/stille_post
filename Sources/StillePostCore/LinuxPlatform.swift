@@ -11,13 +11,15 @@ enum LinuxInstallation {
         return URL(fileURLWithPath: executable).deletingLastPathComponent()
     }()
 
-    private static let configuredManagedRoot: URL = {
-        let configured = ProcessInfo.processInfo.environment["XDG_DATA_HOME"] ?? ""
-        let dataHome = configured.isEmpty
-            ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share")
-            : URL(fileURLWithPath: configured)
-        return dataHome.appendingPathComponent("stillepost/app")
-    }()
+    static func xdgDirectory(_ key: String, fallback: String) -> URL {
+        if let configured = ProcessInfo.processInfo.environment[key], configured.hasPrefix("/") {
+            return URL(fileURLWithPath: configured, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(fallback)
+    }
+
+    private static let configuredManagedRoot = xdgDirectory("XDG_DATA_HOME", fallback: ".local/share")
+        .appendingPathComponent("stillepost/app")
 
     private static let managedRoot = configuredManagedRoot.resolvingSymlinksInPath()
 
@@ -28,6 +30,8 @@ enum LinuxInstallation {
             configuredManagedRoot,
             configuredManagedRoot.deletingLastPathComponent().deletingLastPathComponent()
                 .resolvingSymlinksInPath().appendingPathComponent("stillepost/app"),
+            configuredManagedRoot.deletingLastPathComponent()
+                .resolvingSymlinksInPath().appendingPathComponent("app"),
             managedRoot,
         ].map { $0.path + "/" }
         // Linux unterscheidet auch Unicode-Pfade mit verschiedener Bytefolge.

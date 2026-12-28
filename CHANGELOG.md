@@ -10,12 +10,52 @@ Messwerte, verworfene Alternativen, Fallstricke — steht im jeweils genannten
 Commit; hier steht nur, was sich für den Nutzer geändert hat. Ab 0.8.2 wird die
 Datei mit dem Versions-Bump fortgeschrieben.
 
+## [0.9.63] — 2026-12-28
+
+### Korrigiert
+
+- Linux versucht die Bereinigung von Installationsresten nach vorübergehenden Dateisystemfehlern erneut.
+- Linux behält die aktive Version bei erfolgreicher Startübergabe und folgt beim Start umgezogenen, verlinkten Datenordnern.
+- Linux übernimmt den kodierten Starterpfad für den Autostart und meldet Programmpfade mit ungeeigneten Trennzeichen.
+- Die macOS-Modellinstallation lässt inzwischen belegte Zielordner unangetastet.
+- Das iPhone prüft Pausen bis zur Modellinstallation und reserviert Namen für temporäre Download-Dateien.
+- Die CLI-Beispiele erläutern das dauerhafte Löschen des Verlaufs separat.
+
 ## [0.9.62] — 2026-12-28
 
 ### Korrigiert
 
 - Das Linux-Paket enthält den vollständigen MIT-Lizenztext für Ollama.
 - Das macOS-App-Bundle enthält die Projektlizenz.
+
+## [0.9.61] — 2026-12-27
+
+### Geändert
+
+- Die Linux-Oberfläche verwendet die mitgelieferte Schrift Geist.
+- Die Linux-Pakete enthalten kleinere Programmdateien. Debug-Symbole bleiben im Build erhalten.
+
+## [0.9.60] — 2026-12-08
+
+### Korrigiert
+
+- Linux räumt Installationsreste schreibgeschützter Pakete auf und hält
+  Rollback nach einer erfolgreichen Aktivierung verfügbar. Diagnoseaufrufe
+  wechseln die aktive Version nicht. Bei einem Starttimeout beendet der
+  Launcher auch die von der App gestarteten Prozesse.
+- Linux-Installer und App verwenden dieselben XDG-Standardwerte und
+  unterstützen Sonderzeichen in den Installationspfaden.
+- iOS entfernt temporäre Modellantworten beim Fortsetzen eines Downloads und
+  zeigt eine bestehende Kopplung auch nach einem fehlgeschlagenen Löschen an.
+
+## [0.9.59] — 2026-12-07
+
+### Korrigiert
+
+- Beim erneuten Transkribieren schließt Stille Post einen bereits gespeicherten
+  Erfolg ab und räumt die WAV auch bei einem späten Abbruch auf.
+- Linux startet nach einer defekten Aktualisierung auch dann mit der geprüften
+  Vorgängerversion, wenn sich das aktive Paket gar nicht ausführen lässt.
 
 ## [0.9.58] — 2026-11-21
 

@@ -69,6 +69,7 @@ public actor LocalModelStore {
         try Self.safePath(partial, beneath: directory)
         guard !FileManager.default.fileExists(atPath: installed.path) else { throw LocalModelFailure.alreadyInstalled }
         try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
+        try removeOrphanedFullResponses()
         var completed: Int64 = 0
         for file in catalog.files {
             try Task.checkCancellation()
@@ -115,6 +116,8 @@ public actor LocalModelStore {
             completed += file.size; progress(completed)
         }
         try Task.checkCancellation()
+        try removeOrphanedFullResponses()
+        try Task.checkCancellation()
         try FileManager.default.moveItem(at: partial, to: installed)
     }
 
@@ -129,6 +132,21 @@ public actor LocalModelStore {
 
     private func partURL(_ file: LocalModelFile) -> URL {
         partial.appendingPathComponent(file.path + ".part")
+    }
+
+    private func removeOrphanedFullResponses() throws {
+        let manager = FileManager.default
+        let folders = Set(catalog.files.map { partURL($0).deletingLastPathComponent() })
+        for folder in folders {
+            try Self.safePath(folder, beneath: directory)
+            guard manager.fileExists(atPath: folder.path) else { continue }
+            for name in try manager.contentsOfDirectory(atPath: folder.path) {
+                guard isModelDownloadReplacementName(name) else { continue }
+                let entry = folder.appendingPathComponent(name)
+                _ = try Self.regularFileSize(entry, beneath: directory)
+                try manager.removeItem(at: entry)
+            }
+        }
     }
 
     private func prepareDirectory() throws {

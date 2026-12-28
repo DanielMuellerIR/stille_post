@@ -26,6 +26,17 @@ for source, name in [
     (pathlib.Path("/usr/bin/openssl"), "openssl"),
 ]:
     shutil.copy2(source, bundle / "bin" / name)
+# Debug- und statische Symboltabellen nur aus den Paketkopien entfernen.
+subprocess.run(
+    [
+        "strip",
+        "--strip-unneeded",
+        bundle / "bin/stillepost",
+        bundle / "bin/stillepost-linux",
+        bundle / "bin/whisper-server",
+    ],
+    check=True,
+)
 shutil.copytree(
     swift_dir / "StillePost_StillePostCore.resources",
     bundle / "bin/StillePost_StillePostCore.resources",
@@ -149,6 +160,7 @@ if (bundle / "bin/ollama").is_file():
         "5934ed2ce0d15154bcdb9c85203210abac0da4314af34081e36df4599f90b226"
     ):
         raise ValueError("Ollama-Lizenz im Paket stimmt nicht mit dem Original überein")
+shutil.copy2(root / "linux/fonts/Geist-OFL.txt", licenses / "Geist-OFL.txt")
 shutil.copytree("/usr/share/common-licenses", licenses / "common", dirs_exist_ok=True)
 shutil.copy2("/opt/onnxruntime/LICENSE", licenses / "onnxruntime.LICENSE")
 if pathlib.Path("/opt/onnxruntime/ThirdPartyNotices.txt").exists():
@@ -159,6 +171,8 @@ if pathlib.Path("/opt/onnxruntime/ThirdPartyNotices.txt").exists():
 for package in pathlib.Path("/usr/share/doc").iterdir():
     if (package / "copyright").exists():
         shutil.copy2(package / "copyright", licenses / (package.name + ".copyright"))
+if not (licenses / "qt6-base-dev.copyright").is_file():
+    raise FileNotFoundError("Qt-Lizenz qt6-base-dev.copyright fehlt im Paket")
 shutil.copy2(root / "build/linux/whisper-src/LICENSE", licenses / "whisper.cpp.LICENSE")
 shutil.copytree(
     "/opt/stillepost-layershell-src/LICENSES",

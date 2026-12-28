@@ -153,6 +153,7 @@ struct DictationView: View {
                     }
                     if model.state.mode == .mac && !model.hasToken {
                         Button("connection.configure") { showConnection = true }.frame(maxWidth: .infinity, minHeight: 44)
+                            .disabled(model.busy)
                     }
                 }
                 Button("recording.discard", role: .destructive) { confirmDiscard = true }.frame(maxWidth: .infinity, minHeight: 44)

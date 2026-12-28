@@ -1,5 +1,6 @@
 #include "settings_window.h"
 #include "shortcut_codec.h"
+#include <QFontDatabase>
 namespace {
 QFormLayout *rows(QGroupBox *box) {
   return qobject_cast<QFormLayout *>(box->layout());
@@ -493,6 +494,8 @@ void SettingsWindow::endpoints(QVBoxLayout *layout, QString root,
     for (auto pair :
          QList<QPair<QString, int>>{{"↑", -1}, {"↓", 1}, {"Entfernen", 0}}) {
       auto button = new QPushButton(trText(pair.first));
+      if (pair.second != 0)
+        button->setFont(QFontDatabase::systemFont(QFontDatabase::GeneralFont));
       button->setObjectName(path + (pair.second < 0   ? ".up"
                                     : pair.second > 0 ? ".down"
                                                       : ".remove"));
@@ -553,6 +556,8 @@ QWidget *SettingsWindow::cleanupPage(QString root, bool withVocabulary) {
   auto keys = section(T("settings.cleanup.api_key_section", "API-Key"));
   layout->addWidget(keys);
   auto secret = new QLineEdit;
+  // Das maskierte Feld behält die Systemschrift für die Passwortzeichen.
+  secret->setFont(QFontDatabase::systemFont(QFontDatabase::GeneralFont));
   secret->setEchoMode(QLineEdit::Password);
   secret->setPlaceholderText(
       T("settings.cleanup.api_key_new", "Neuen API-Key eintragen"));

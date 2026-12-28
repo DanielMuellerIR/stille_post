@@ -5,11 +5,14 @@ import json
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
+import launcher
 from update import Updater, UpdateError, PRODUCT, install_workspace, update_lock
 
 
@@ -217,6 +220,74 @@ class UpdateTests(unittest.TestCase):
             STILLEPOST_SKIP_MODEL_SETUP="1",
         )
 
+    def test_local_installer_quotes_paths_and_ignores_relative_xdg_data_home(self):
+        source = self.install_source("0.9.48", 'printf "%s" "$1"\n')
+        env = self.install_environment()
+        home = pathlib.Path(env["HOME"])
+        unusual = self.root / r"""home & "quotes" 'apostrophe' \ dollar$ percent%"""
+        home.rename(unusual)
+        env.update(HOME=str(unusual), XDG_DATA_HOME="relative")
+        subprocess.run([source / "install.sh"], env=env, cwd=source, check=True, capture_output=True)
+
+        data = unusual / ".local/share"
+        wrapper = unusual / ".local/bin/stillepost"
+        result = subprocess.run([wrapper, "--cli"], env=env, cwd=self.root, check=True, capture_output=True)
+        self.assertEqual(result.stdout, b"--cli")
+        self.assertTrue((data / "stillepost/app/current").is_symlink())
+        self.assertFalse((source / "relative").exists())
+        desktop = (data / f"applications/{PRODUCT}.desktop").read_text()
+        self.assertIn('percent%%/.local/bin/stillepost"', desktop)
+        self.assertIn("percent%/.local/share/stillepost/app/current/icon.png", desktop)
+
+    def test_local_installer_follows_a_relocated_data_home(self):
+        source = self.install_source("0.9.48", 'printf "%s" "$1"\n')
+        env = self.install_environment()
+        first = self.root / "first-data"
+        first.mkdir()
+        link = self.root / "linked-data"
+        link.symlink_to(first)
+        env["XDG_DATA_HOME"] = str(link)
+        subprocess.run([source / "install.sh"], env=env, check=True, capture_output=True)
+
+        second = first.rename(self.root / "second-data")
+        link.unlink()
+        link.symlink_to(second)
+        wrapper = pathlib.Path(env["HOME"]) / ".local/bin/stillepost"
+        result = subprocess.run([wrapper, "--cli"], env=env, check=True, capture_output=True)
+        self.assertEqual(result.stdout, b"--cli")
+        desktop = (link / f"applications/{PRODUCT}.desktop").read_text()
+        self.assertIn(f"Icon={link}/stillepost/app/current/icon.png", desktop)
+
+    def test_local_installer_rejects_library_path_separators_before_copying(self):
+        source = self.install_source("0.9.48", "exit 0\n")
+        env = self.install_environment()
+        for separator in ":;":
+            with self.subTest(separator=separator):
+                data = self.root / f"bad{separator}data"
+                result = subprocess.run([source / "install.sh"], env=dict(env, XDG_DATA_HOME=str(data)),
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Doppelpunkt noch Semikolon", result.stderr)
+                self.assertFalse(data.exists())
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "Benötigt Linux und cc")
+    def test_bundle_requires_its_shared_library_and_rejects_colon_path(self):
+        source = self.install_source("0.9.48", "exit 0\n")
+        shutil.copy2(pathlib.Path(__file__).with_name("AppRun"), source)
+        lib = source / "lib"
+        lib.mkdir()
+        subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-o", str(lib / "libfixture.so")],
+                       input=b"int fixture(void) { return 0; }", check=True)
+        executable = source / "bin/stillepost-linux"
+        subprocess.run(["cc", "-x", "c", "-", "-L", str(lib), "-lfixture", "-o", str(executable)],
+                       input=b"int fixture(void); int main(void) { return fixture(); }", check=True)
+        self.assertNotEqual(subprocess.run([executable], capture_output=True).returncode, 0)
+        subprocess.run([source / "AppRun", "--cli"], check=True)
+        source = source.rename(self.root / "source:colon")
+        result = subprocess.run([source / "AppRun", "--cli"], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Doppelpunkt noch Semikolon", result.stderr)
+
     def test_local_installer_resumes_failed_model_setup_without_reactivation(self):
         env = self.install_environment()
         (self.bundle / "AppRun").touch()
@@ -308,6 +379,77 @@ class UpdateTests(unittest.TestCase):
 
         self.assertEqual((self.bundle.parent / "current").resolve().name, "0.9.48")
         self.assertEqual(result.returncode, 0, result.stderr.decode())
+
+    def test_launcher_rolls_back_after_apprun_cannot_spawn(self):
+        env = self.install_environment()
+        previous = self.install_source("0.9.48", 'touch "$STILLEPOST_STARTUP_ACK"\n')
+        newer = self.install_source("0.9.49", "exit 0\n")
+        with patch.dict(os.environ, env):
+            Updater(previous).install_local()
+            Updater(newer).install_local()
+        current = self.bundle.parent / "current"
+        self.assertEqual(current.resolve().name, "0.9.49")
+        (current / "AppRun").chmod(0o644)
+
+        result = subprocess.run(
+            [sys.executable, current / "launcher.py"],
+            env=env,
+            capture_output=True,
+            timeout=15,
+        )
+
+        self.assertEqual(current.resolve().name, "0.9.48")
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+
+    def test_launcher_diagnostics_bypass_gui_start_check(self):
+        for flag in ("--key-event-probe", "--hotkey-probe", "--pipeline-test"):
+            with self.subTest(flag=flag), patch.object(sys, "argv", ["launcher.py", flag]), \
+                    patch.object(launcher.subprocess, "call", return_value=7) as direct, \
+                    patch.object(launcher, "start_and_wait") as gui:
+                self.assertEqual(launcher.main(), 7)
+                self.assertEqual(direct.call_args.args[0][1:], [flag])
+                gui.assert_not_called()
+        with patch.object(sys, "argv", ["launcher.py", "--key-event-probe"]), \
+                patch.object(launcher.subprocess, "call", side_effect=OSError), \
+                patch.object(launcher, "start_and_wait") as gui:
+            self.assertEqual(launcher.main(), 1)
+            gui.assert_not_called()
+
+    def test_launcher_timeout_signals_the_unreaped_process_group(self):
+        child = MagicMock(pid=321)
+        child.poll.return_value = None
+        operations = []
+        child.wait.side_effect = lambda: operations.append("wait")
+        with patch.object(launcher.subprocess, "Popen", return_value=child) as spawn, \
+                patch.object(launcher.time, "monotonic", side_effect=[0, 0, 15]), \
+                patch.object(launcher.time, "sleep"), \
+                patch.object(launcher.os, "killpg", side_effect=lambda *args: operations.append(args)):
+            self.assertFalse(launcher.start_and_wait(self.bundle))
+        self.assertTrue(spawn.call_args.kwargs["start_new_session"])
+        self.assertEqual(operations, [(321, signal.SIGTERM), (321, signal.SIGKILL), "wait"])
+
+    def test_launcher_accepts_start_confirmation_at_timeout_boundary(self):
+        def finish_start(_):
+            pathlib.Path(spawn.call_args.kwargs["env"]["STILLEPOST_STARTUP_ACK"]).touch()
+
+        child = MagicMock()
+        child.poll.return_value = None
+        with patch.object(launcher.subprocess, "Popen", return_value=child) as spawn, \
+                patch.object(launcher.time, "monotonic", side_effect=[0, 0, 15]), \
+                patch.object(launcher.time, "sleep", side_effect=finish_start), \
+                patch.object(launcher.os, "killpg") as kill:
+            self.assertTrue(launcher.start_and_wait(self.bundle))
+        kill.assert_not_called()
+
+    def test_launcher_accepts_successful_handoff_at_timeout_boundary(self):
+        child = MagicMock()
+        child.poll.side_effect = [None, 0]
+        with patch.object(launcher.subprocess, "Popen", return_value=child), \
+                patch.object(launcher.time, "monotonic", side_effect=[0, 0, 15]), \
+                patch.object(launcher.time, "sleep"), \
+                patch.object(launcher.os, "killpg") as kill:
+            self.assertTrue(launcher.start_and_wait(self.bundle))
+        kill.assert_not_called()
 
     def test_rollback_checks_the_activation_even_after_switching_back(self):
         source = self.install_source("0.9.48", "exit 0\n")
@@ -450,6 +592,71 @@ class UpdateTests(unittest.TestCase):
         with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root)}):
             self.assertEqual(Updater(self.bundle).activation(), 0)
             self.assertTrue(Updater(source).install_local()["resumed"])
+
+    def test_first_activation_survives_exit_before_journal_cleanup_with_linked_root(self):
+        root = self.bundle.parent
+        current = root / "current"
+        current.unlink()
+        source = self.install_source("0.9.48", "exit 0\n")
+        alias = self.root / "linked-root"
+        alias.symlink_to(root, target_is_directory=True)
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root)}):
+            pid = os.fork()
+            if pid == 0:
+                with patch("update.recover_pending_install",
+                           side_effect=lambda *_: os._exit(91) if current.is_symlink() else None):
+                    Updater(source).install_local()
+                os._exit(92)
+            _, status = os.waitpid(pid, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(status), 91)
+        self.assertTrue((root / ".pending-install").exists())
+        with update_lock(alias):
+            self.assertEqual(current.resolve(), root / "0.9.48")
+            self.assertTrue((current / "AppRun").is_file())
+            self.assertFalse((root / ".pending-install").exists())
+
+    def test_recovery_removes_read_only_workspace_without_masking_original_failure(self):
+        root = self.bundle.parent
+        with self.assertRaisesRegex(UpdateError, "Fixture-Installationsfehler"):
+            with update_lock(root), install_workspace(root, ".install-") as work:
+                nested = work / "app/nested"
+                nested.mkdir(parents=True)
+                (nested / "data").write_bytes(b"synthetic bundle")
+                nested.chmod(0o555)
+                raise UpdateError("Fixture-Installationsfehler")
+        self.assertFalse(work.exists())
+        self.assertFalse((root / ".pending-install").exists())
+
+    def test_workspace_io_error_does_not_report_committed_install_as_failed(self):
+        source = self.install_source("0.9.48", "exit 0\n")
+        (self.bundle / "AppRun").touch()
+        current = self.bundle.parent / "current"
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root)}), \
+                patch("update.remove_install_tree", side_effect=OSError("Fixture-E/A-Fehler")):
+            result = Updater(source).install_local()
+            self.assertTrue(result["installed"])
+            self.assertTrue(Updater(current).rollback()["rolledBack"])
+        self.assertEqual(current.resolve(), self.bundle)
+        self.assertFalse((current.parent / ".pending-install").exists())
+        self.assertEqual(len(list(current.parent.glob(".cleanup-*"))), 1)
+        self.assertEqual(len(list(current.parent.glob(".install-*"))), 1)
+        with update_lock(current.parent):
+            self.assertFalse(list(current.parent.glob(".cleanup-*")))
+            self.assertFalse(list(current.parent.glob(".install-*")))
+
+    def test_activation_temp_cleanup_error_preserves_success(self):
+        source = self.install_source("0.9.48", "exit 0\n")
+        real_cleanup = tempfile.TemporaryDirectory.cleanup
+
+        def cleanup(directory):
+            real_cleanup(directory)
+            if pathlib.Path(directory.name).name.startswith(".activation-"):
+                raise OSError("Fixture-E/A-Fehler")
+
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root)}), \
+                patch.object(tempfile.TemporaryDirectory, "cleanup", new=cleanup):
+            self.assertTrue(Updater(source).install_local()["installed"])
+        self.assertEqual((self.bundle.parent / "current").resolve().name, "0.9.48")
 
     def tearDown(self):
         self.tmp.cleanup()

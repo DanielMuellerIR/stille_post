@@ -1,4 +1,5 @@
 #include "app_controller.h"
+#include "desktop_entry.h"
 #include <QtTest>
 #include <cmath>
 #include <stdexcept>
@@ -29,6 +30,13 @@ QJsonDocument read(QString path) {
 }
 void run() {
   QTemporaryDir directory;
+  const auto desktopPath = directory.filePath("stillepost.desktop");
+  const QByteArray exec = R"("/home/Name%%f\n/.local/bin/stillepost")";
+  QFile desktop(desktopPath);
+  check(desktop.open(QIODevice::WriteOnly), "Desktop-Fixture fehlt");
+  desktop.write("[Desktop Entry]\nExec=" + exec + "\n[Desktop Action Other]\nExec=andere\n");
+  desktop.close();
+  check(installedDesktopExec(desktopPath) == exec, "Desktop-Escapes für Autostart verändert");
   const auto configPath = directory.path() + "/config.json";
   const auto historyPath = directory.path() + "/data/history.json";
   qputenv("STILLEPOST_CONFIG", configPath.toUtf8());

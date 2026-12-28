@@ -27,6 +27,9 @@ final class LocalModelTests: XCTestCase {
         XCTAssertTrue(value.files.contains { $0.path == "tokenizer/tokenizer.json" })
         XCTAssertThrowsError(try catalog(path: "../outside"))
         XCTAssertThrowsError(try catalog(path: "weights/model.bin.part"))
+        XCTAssertThrowsError(try catalog(path: "weights/.model-download-12345678-0000-0000-0000-000000000000"))
+        XCTAssertThrowsError(try catalog(path: ".MODEL-DOWNLOAD-12345678-0000-0000-0000-000000000000/model.bin"))
+        XCTAssertNoThrow(try catalog(path: "weights/.model-download-fixture"))
         let file = value.files[0]
         XCTAssertThrowsError(try LocalModelCatalog(model: "fixture", revision: revision, files: [file, file]))
     }
@@ -58,6 +61,25 @@ final class LocalModelTests: XCTestCase {
         try await resumed.install(using: second) { _ in }
         let calls = await second.calls; XCTAssertEqual(calls, [8])
         _ = try await resumed.validateInstalled()
+    }
+
+    func testResumedInstallRemovesOrphanedFullResponseBeforeCheckingCapacity() async throws {
+        let root = try directory(), descriptor = try catalog()
+        let folder = root.appendingPathComponent("Download/weights")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let abandoned = folder.appendingPathComponent(".model-download-" + UUID().uuidString)
+        try data.write(to: abandoned)
+        try data.prefix(8).write(to: folder.appendingPathComponent("model.bin.part"))
+        let downloader = FixtureModelDownloader(data: data)
+        let store = try LocalModelStore(directory: root, catalog: descriptor, capacity: { _ in
+            FileManager.default.fileExists(atPath: abandoned.path) ? 0 : Int64.max
+        })
+        try await store.install(using: downloader) { _ in }
+        let calls = await downloader.calls
+        XCTAssertEqual(calls, [8])
+        let installed = try await store.validateInstalled()
+        let files = try FileManager.default.contentsOfDirectory(atPath: installed.appendingPathComponent("weights").path)
+        XCTAssertEqual(files, ["model.bin"])
     }
 
     func testCorruptDownloadIsNeverInstalledAndCanBeRetriedExplicitly() async throws {

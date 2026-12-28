@@ -1,4 +1,5 @@
 #include "app_controller.h"
+#include <QFontDatabase>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <csignal>
@@ -68,6 +69,15 @@ int main(int argc, char **argv) {
        qEnvironmentVariable("XDG_SESSION_TYPE") == "wayland"))
     qputenv("QT_WAYLAND_SHELL_INTEGRATION", "stillepost-shell");
   QApplication app(argc, argv);
+  const int regularFont = QFontDatabase::addApplicationFont(":/fonts/Geist-Regular.otf");
+  const auto fontFamilies = QFontDatabase::applicationFontFamilies(regularFont);
+  if (!fontFamilies.isEmpty()) {
+    QFontDatabase::addApplicationFont(":/fonts/Geist-SemiBold.otf");
+    QFontDatabase::addApplicationFont(":/fonts/Geist-Bold.otf");
+    auto font = app.font();
+    font.setFamily(fontFamilies.first());
+    app.setFont(font);
+  }
   int signalPipe[2];
   if (::pipe2(signalPipe, O_CLOEXEC | O_NONBLOCK) == 0) {
     shutdownSignal = signalPipe[1];

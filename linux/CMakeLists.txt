@@ -17,6 +17,9 @@ target_include_directories(stillepost-shell PRIVATE /opt/stillepost-layershell-s
 target_link_libraries(stillepost-shell PRIVATE Qt6::WaylandClientPrivate LayerShellQt::Interface)
 set_target_properties(stillepost-shell PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/wayland-shell-integration")
 add_executable(stillepost main.cpp shortcut_codec.cpp app_controller.cpp desktop_placement.cpp audio_import_window.cpp test_dictation_window.cpp hotkeys.cpp x11_hotkeys.cpp ui_common.cpp settings_window.cpp history_window.cpp accessibility.cpp audio_input.cpp)
+qt_add_resources(stillepost desktopFonts PREFIX "/" FILES
+  fonts/Geist-Regular.otf fonts/Geist-SemiBold.otf fonts/Geist-Bold.otf)
+install(FILES fonts/Geist-OFL.txt DESTINATION share/doc/stillepost/licenses)
 add_dependencies(stillepost stillepost-shell)
 target_link_libraries(stillepost PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::DBus Qt6::Network Qt6::WaylandClientPrivate X11::X11 ${X11_Xtst_LIB} OpenSSL::Crypto PkgConfig::ATSPI PkgConfig::PULSE PkgConfig::QRENCODE LayerShellQt::Interface)
 target_compile_definitions(stillepost PRIVATE STILLEPOST_VERSION="${PROJECT_VERSION}")

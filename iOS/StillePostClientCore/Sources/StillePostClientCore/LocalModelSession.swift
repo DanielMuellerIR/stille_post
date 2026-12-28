@@ -97,12 +97,12 @@ public struct LocalModelState: Equatable, Sendable {
                     try await store.remove()
                 }
                 try Task.checkCancellation()
-                await updateInventory()
+                await updateInventory(completingDownload: action == .download)
             } catch is CancellationError {
                 // CoreML-Laden kann trotz Cancellation weiterlaufen. Erst nach seiner
                 // Rückkehr freigeben und neue Aktionen wieder zulassen.
                 if case .load = action { await adapter.unload() }
-                await updateInventory()
+                await updateInventory(completingDownload: action == .download)
             } catch {
                 if case .load = action { await adapter.unload() }
                 await updateInventory()
@@ -159,11 +159,12 @@ public struct LocalModelState: Equatable, Sendable {
         return try await withTaskCancellationHandler(operation: { try await work.value }, onCancel: { work.cancel() })
     }
 
-    private func updateInventory() async {
+    private func updateInventory(completingDownload: Bool = false) async {
         do {
             let inventory = try await store.inventory()
             state.installed = inventory.installed
             state.downloadedBytes = inventory.downloadedBytes
+            if completingDownload, inventory.installed { state.notice = nil }
             state.phase = inventory.installed ? .available : inventory.downloadedBytes > 0 ? .partial : .missing
         } catch {
             state.failure = error as? LocalModelFailure ?? .storage; state.phase = .failed

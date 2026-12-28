@@ -275,6 +275,19 @@ public final class HistoryStore: @unchecked Sendable {
         return receipt
     }
 
+    /// Vor dem ersten Retry-Schreibvorgang darf der Auftrag noch abbrechen.
+    /// Nach dessen Beginn liefert die Queue den tatsächlich gespeicherten Stand.
+    func commitRetryAsync(_ entry: Entry) async throws -> Entry {
+        let cancellation = PendingOperationCancellation()
+        let receipt = try await withTaskCancellationHandler {
+            try await onQueue { try self.updateOnQueue(entry, cancellation: cancellation) }
+        } onCancel: {
+            cancellation.cancel()
+        }
+        onChange?()
+        return receipt
+    }
+
     /// Gemeinsamer Kern für synchrone und asynchrone Aufrufer. So können
     /// Lock-, Reload- und atomare Write-Reihenfolge nicht auseinanderlaufen.
     private func appendOnQueue(_ entry: Entry, cancellation: PendingOperationCancellation? = nil) throws -> Entry {
@@ -342,8 +355,9 @@ public final class HistoryStore: @unchecked Sendable {
         }
     }
 
-    private func updateOnQueue(_ entry: Entry) throws -> Entry {
+    private func updateOnQueue(_ entry: Entry, cancellation: PendingOperationCancellation? = nil) throws -> Entry {
         try withFileLock {
+            if cancellation?.isCancelled == true { throw CancellationError() }
             var fresh = try loadFromDiskLocked()
             try expireTextLocked(&fresh, now: Date())
             guard let index = fresh.firstIndex(where: { $0.id == entry.id }) else {
@@ -372,7 +386,7 @@ public final class HistoryStore: @unchecked Sendable {
             let receipt = Self.effectiveEntry(input, stored: fresh[index], now: Date())
             if let persisted = Self.persistableEntry(receipt) { fresh[index] = persisted }
             else { fresh.remove(at: index) }
-            try saveLocked(fresh)
+            try saveLocked(fresh, cancellation: cancellation)
             return receipt
         }
     }
@@ -699,11 +713,13 @@ public final class HistoryStore: @unchecked Sendable {
         return try decoder.decode([Entry].self, from: Data(contentsOf: historyFile))
     }
 
-    private func saveLocked(_ entries: [Entry]) throws {
+    private func saveLocked(_ entries: [Entry], cancellation: PendingOperationCancellation? = nil) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        try atomicWrite(encoder.encode(entries), historyFile)
+        let data = try encoder.encode(entries)
+        if cancellation?.isCancelled == true { throw CancellationError() }
+        try atomicWrite(data, historyFile)
     }
 
     /// Führt einen persistenten Vorgang auf derselben seriellen Queue wie die

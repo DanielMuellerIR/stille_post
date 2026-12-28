@@ -308,7 +308,6 @@ cli=/Applications/StillePost.app/Contents/MacOS/stillepost-cli
 "$cli" transcribe datei.wav --raw
 printf '%s' "roher Text" | "$cli" cleanup - # Text über stdin lesen
 "$cli" history list --json
-"$cli" history clear
 "$cli" bridge status           # Netzwerkzugang: Zustand, Adresse, Grenzen
 "$cli" bridge token            # Zugangs-Token in die Zwischenablage
 "$cli" bridge serve            # Netzwerkzugang im Vordergrund betreiben
@@ -318,6 +317,8 @@ printf '%s' "roher Text" | "$cli" cleanup - # Text über stdin lesen
 Diagnosen gehen nach stderr und Ergebnisse nach stdout. Bei einem Fehler liefert
 die CLI einen Exitcode ungleich null. Mit `STILLEPOST_CONFIG` kannst du eine
 andere Konfigurationsdatei angeben.
+
+Führe `"$cli" history clear` nur aus, wenn du den gesamten Diktatverlauf einschließlich aufbewahrter Audioaufnahmen unwiderruflich löschen möchtest.
 
 ## Entwicklung & Tests
 
@@ -354,4 +355,4 @@ Der Sparkle-Feed und seine Release-Automation sind in
 ## Lizenz
 
 [MIT](LICENSE). Die [Drittanbieterhinweise](THIRD-PARTY.md) nennen Komponenten
-und Modelle. Quellversion **0.9.62**. [Änderungsprotokoll](CHANGELOG.md).
+und Modelle. Quellversion **0.9.63**. [Änderungsprotokoll](CHANGELOG.md).

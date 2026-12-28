@@ -137,6 +137,10 @@ EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Linux-Laufzeit
 
+Die Qt-Oberfläche verwendet unveränderte Schnitte aus [Geist 1.10.0](https://github.com/vercel/geist-font/releases/tag/v1.10.0)
+unter der [SIL Open Font License 1.1](linux/fonts/Geist-OFL.txt). Der Lizenztext
+liegt im Paket unter `licenses/Geist-OFL.txt`.
+
 Die Linux-Ausgabe enthält dynamisch geladene Bibliotheken und separate Programme
 für Qt 6, FFmpeg, OpenSSL, libsecret, AT-SPI, libpulse, libqrencode sowie deren
 Laufzeitabhängigkeiten. Die unveränderten Copyright- und Lizenzdateien der

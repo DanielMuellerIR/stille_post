@@ -299,6 +299,44 @@ final class HistoryManagementTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: audio.path))
     }
 
+    @MainActor
+    func testCancellationAfterRetryCommitFinishesRetainedAudio() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("sp-retry-commit-\(UUID())")
+        let writer = HistoryStore(baseDir: base)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let audio = writer.newRecordingURL()
+        try Data("artificial audio".utf8).write(to: audio)
+        let entry = HistoryStore.Entry(rawText: "Teiltext", cleanText: "Teiltext", status: "failed",
+            audioFileName: audio.lastPathComponent, durationSec: 1)
+        try writer.append(entry)
+
+        let committed = XCTestExpectation(description: "Retry mit Audioverweis auf Platte")
+        let resumeWrite = DispatchSemaphore(value: 0)
+        let audioName = audio.lastPathComponent
+        let history = HistoryStore(baseDir: base) { data, url in
+            try data.write(to: url, options: .atomic)
+            if String(decoding: data, as: UTF8.self).contains(audioName) {
+                committed.fulfill()
+                guard resumeWrite.wait(timeout: .now() + 5) == .success else {
+                    throw POSIXError(.ETIMEDOUT)
+                }
+            }
+        }
+        let engine = retryEngine(history: history, transcriber: HistoryRetryTranscriber())
+        let retry = Task { try await engine.retry(entry: entry) }
+        let waitResult = await XCTWaiter.fulfillment(of: [committed], timeout: 5)
+        retry.cancel()
+        resumeWrite.signal()
+        XCTAssertEqual(waitResult, .completed)
+
+        let result = try await retry.value
+        XCTAssertEqual(result.status, "ok")
+        XCTAssertEqual(result.cleanText, "Neuer Ergebnistext")
+        XCTAssertNil(result.audioFileName)
+        XCTAssertEqual(try writer.list(), [result])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: audio.path))
+    }
+
     @MainActor private func retryEngine(history: HistoryStore, transcriber: HistoryRetryTranscriber,
                              cleanup: HistoryRetryCleanup = HistoryRetryCleanup()) -> DictationEngine {
         let dependencies = DictationDependencies(transcriber: transcriber, server: HistoryRetryServer(), cleanup: cleanup,

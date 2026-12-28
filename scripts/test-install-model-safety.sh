@@ -97,6 +97,44 @@ grep -q 'Prüfsumme' "$TEST_ROOT/checksum.log"
 [[ $(wc -c < "$symlink_target" | tr -d ' ') -eq 1000001 && ! -e "$symlink_target.partial" ]]
 unset TEST_BAD_MODEL_HASH
 
+# Ein fehlgeschlagenes Veröffentlichen darf eine inzwischen belegte
+# Teildatei erhalten, ohne das private Staging liegen zu lassen.
+collision_home="$TEST_ROOT/collision-home"
+collision_models="$collision_home/Library/Application Support/StillePost/models"
+collision_target="$collision_models/ggml-large-v3-turbo.bin"
+cat > "$FAKE_BIN/mv" <<'MV'
+#!/bin/bash
+set -euo pipefail
+if [[ "$1" == -f && "$3" == model ]]; then
+    if [[ "${TEST_PARTIAL_DIRECTORY:-0}" == 1 ]]; then
+        mkdir "$4.partial"
+        printf 'anderer Inhalt\n' > "$4.partial/fixture"
+    else
+        printf 'andere Teildatei\n' > "$4.partial"
+    fi
+    exit 1
+fi
+exec /bin/mv "$@"
+MV
+chmod +x "$FAKE_BIN/mv"
+if run_installer "$collision_home" "$TEST_ROOT/collision.log"; then
+    echo "FEHLER: Veröffentlichen hätte scheitern müssen" >&2
+    exit 1
+fi
+grep -Fxq 'andere Teildatei' "$collision_target.partial"
+[[ ! -e "$collision_target" ]]
+[[ -z "$(find "$collision_models" -name '.model-stage.*' -print -quit)" ]]
+rm "$collision_target.partial"
+if TEST_PARTIAL_DIRECTORY=1 run_installer "$collision_home" "$TEST_ROOT/collision-directory.log"; then
+    echo "FEHLER: Veröffentlichen hätte bei einem belegten Verzeichnis scheitern müssen" >&2
+    exit 1
+fi
+grep -Fxq 'anderer Inhalt' "$collision_target.partial/fixture"
+[[ "$(ls -A "$collision_target.partial")" == fixture ]]
+[[ ! -e "$collision_target" ]]
+[[ -z "$(find "$collision_models" -name '.model-stage.*' -print -quit)" ]]
+rm "$FAKE_BIN/mv"
+
 # Auch die Teildatei darf kein Verweis sein: curl würde beim Fortsetzen sonst
 # eine fremde Datei verändern. Wieder muss der Abbruch vor jedem Netzaufruf kommen.
 partial_home="$TEST_ROOT/partial-home"

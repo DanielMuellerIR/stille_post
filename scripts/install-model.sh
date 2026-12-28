@@ -156,7 +156,7 @@ work=$(mktemp -d "$(dirname "$DEST")/.model-stage.XXXXXXXX")
         if [ "$restore_partial" -eq 1 ]; then
             # Das fehlgeschlagene Modell bleibt fortsetzbar, ohne eine fremde
             # Teildatei zu überschreiben.
-            ln -h model "$DEST.partial" || return 0
+            /bin/link model "$DEST.partial" || [[ -e "$DEST.partial" || -L "$DEST.partial" ]] || return 0
         fi
         rm -f -- model
         rmdir -- "$work" || true

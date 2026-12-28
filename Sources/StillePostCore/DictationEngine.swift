@@ -849,7 +849,7 @@ public final class DictationEngine {
             let result = try await persistSuccessfulEntryUnchecked(
                 entry, wavURL: wavURL, replacingExisting: replacingExisting, history: history
             )
-            try Task.checkCancellation()
+            if !replacingExisting { try Task.checkCancellation() }
             return result
         } catch {
             if Task.isCancelled && !replacingExisting {
@@ -866,7 +866,7 @@ public final class DictationEngine {
         history: HistoryStore
     ) async throws -> PersistedEntryResult {
         guard let wavURL else {
-            let receipt = replacingExisting ? try await history.updateAsync(entry) : try await history.appendAsync(entry)
+            let receipt = replacingExisting ? try await history.commitRetryAsync(entry) : try await history.appendAsync(entry)
             return PersistedEntryResult(
                 entry: receipt, deletionError: nil, persistenceError: nil
             )
@@ -875,12 +875,14 @@ public final class DictationEngine {
         var withAudio = entry
         withAudio.audioFileName = wavURL.lastPathComponent
         if replacingExisting {
-            withAudio = try await history.updateAsync(withAudio)
+            // Ab dem ersten bestätigten Retry-Write WAV und Verweis geordnet
+            // abschließen, auch wenn Beenden oder der Aufrufer inzwischen abbricht.
+            withAudio = try await history.commitRetryAsync(withAudio)
         } else {
             withAudio = try await history.appendAsync(withAudio)
         }
 
-        try Task.checkCancellation()
+        if !replacingExisting { try Task.checkCancellation() }
         do {
             try await removeFileAsync(at: wavURL)
         } catch {
@@ -891,7 +893,7 @@ public final class DictationEngine {
             )
         }
 
-        try Task.checkCancellation()
+        if !replacingExisting { try Task.checkCancellation() }
         var withoutAudio = withAudio
         withoutAudio.audioFileName = nil
         do {
@@ -1032,13 +1034,15 @@ public final class DictationEngine {
         guard !shuttingDown else { throw CancellationError() }
         let id = UUID()
         let request = requests.snapshot(appBundleID: requestAppBundleID?())
-        let task = Task { try await self.performRetry(entry: entry, request: request) }
+        let task = Task { try await self.performRetry(entry: entry, request: request, id: id) }
         retryTasks[id] = task
         defer { retryTasks.removeValue(forKey: id) }
         return try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
     }
 
-    private nonisolated func performRetry(entry: HistoryStore.Entry, request: DictationRequestStore.Snapshot) async throws -> HistoryStore.Entry {
+    private nonisolated func performRetry(entry: HistoryStore.Entry,
+                                          request: DictationRequestStore.Snapshot,
+                                          id: UUID) async throws -> HistoryStore.Entry {
         try Task.checkCancellation()
         let policy = request.config.history
         let requestCleanup = request.cleanup
@@ -1116,9 +1120,14 @@ public final class DictationEngine {
             replacingExisting: true,
             history: history
         )
-        try Task.checkCancellation()
         if finalized.entry.isTextPrivate && !finalized.entry.cleanText.isEmpty {
-            await MainActor.run { self.onPrivateRetryResult?(finalized.entry) }
+            await MainActor.run {
+                // Ein bestätigter Retry muss zu Ende sichern. Die flüchtige
+                // Vorschau gehört nur zu einem weiterhin aktiven Auftrag.
+                guard !self.shuttingDown, !Task.isCancelled,
+                      self.retryTasks[id]?.isCancelled == false else { return }
+                self.onPrivateRetryResult?(finalized.entry)
+            }
         }
         if let deletionError = finalized.deletionError {
             throw AudioDeletionError(message: deletionError)
