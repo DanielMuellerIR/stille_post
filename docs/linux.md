@@ -155,8 +155,13 @@ GitHub Releases dieses Projekts. Sie installiert erst nach Bestätigung und nur
 im Leerlauf. Ed25519-Signatur, Produkt, Kanal, Architektur, Mindestplattform,
 Version, Paketgröße und SHA-256 müssen passen. Archive werden gegen Pfadwechsel,
 Links und übergroße Inhalte geprüft. Die neue Laufzeit wird vor dem atomaren
-Versionswechsel isoliert gestartet. Der Launcher kann bei fehlgeschlagenem Start
-einmal auf das bereits geprüfte Vorgängerpaket zurückgehen.
+Versionswechsel ohne geerbte Bibliothekspfade gestartet. Der Launcher kann bei
+fehlgeschlagenem Start einmal auf das bereits geprüfte Vorgängerpaket
+zurückgehen. Eine bestätigte Übergabe an eine laufende Instanz zählt als Erfolg.
+Bei einem verlinkten Datenordner aktualisiert der erste Start die unveränderten
+Starter früherer Installationen auf den logischen Pfad. Der Autostart verwendet
+den festen Starter unter `~/.local/bin/stillepost`. In den Einstellungen zeigt
+der Schalter den tatsächlich vorhandenen Autostarteintrag an.
 
 Die Update-Funktion verwendet den [signierten Linux-Feed](https://danielmuellerir.github.io/stille_post/linux/stable.json)
 mit [separater Signatur](https://danielmuellerir.github.io/stille_post/linux/stable.json.sig).

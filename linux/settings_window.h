@@ -1,18 +1,20 @@
 #pragma once
 #include "ui_common.h"
+#include <optional>
 class SettingsWindow final : public QDialog {
   Q_OBJECT
 public:
   explicit SettingsWindow(QWidget *parent = nullptr);
   void present(QJsonObject configuration, QJsonArray devices,
-               QString tab = QString());
+               QString tab, bool autostart);
   void setHotkeyStatus(QString text, bool ready);
   void receive(QJsonObject event);
   void setShortcutDescriptions(QMap<QString, QString> labels);
   void setAudioDevices(QJsonArray value);
   void setInputTarget(QString application);
 signals:
-  void saveRequested(QJsonObject value, QJsonObject expected);
+  void saveRequested(QJsonObject value, QJsonObject expected,
+                     std::optional<bool> autostartChange);
   void command(QJsonObject value);
   void configureHotkeys();
   void hotkeyCapture(bool capturing);
@@ -57,4 +59,5 @@ private:
   int selectedProfile = -1;
   int selectedProfileSection = 0;
   bool loading = false;
+  bool initialAutostart = false;
 };

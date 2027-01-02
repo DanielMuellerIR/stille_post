@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Startprüfung mit genau einem lokalen Rückfall auf das geprüfte Vorgängerpaket."""
+import enum
 import os
 import pathlib
 import signal
@@ -12,6 +13,28 @@ DIRECT_FLAGS = {
     "--toggle", "--audio-devices", "--smoke-test", "--cli",
     "--key-event-probe", "--hotkey-probe", "--pipeline-test",
 }
+HANDOFF_FAILED_EXIT_CODE = 75
+
+
+class StartupStatus(enum.Enum):
+    STARTED = "started"
+    HANDOFF_FAILED = "handoff_failed"
+    FAILED = "failed"
+
+    def __bool__(self):
+        return self is StartupStatus.STARTED
+
+
+def _ack_status(ack):
+    try:
+        return ack.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def _is_ready_ack(status):
+    # "starting" markiert erst die Primärübernahme, noch nicht die Bereitschaft.
+    return status is not None and status != "starting"
 
 
 def start_and_wait(bundle):
@@ -24,21 +47,40 @@ def start_and_wait(bundle):
             )
         except OSError:
             # Auch ein fehlendes oder nicht ausführbares AppRun ist ein Startfehler.
-            return False
+            return StartupStatus.FAILED
         deadline = time.monotonic() + 15
+        primary_started = False
         while time.monotonic() < deadline:
-            if ack.exists():
-                return True
+            ack_state = _ack_status(ack)
+            if _is_ready_ack(ack_state):
+                return StartupStatus.STARTED
+            if ack_state == "starting" and not primary_started:
+                # Nach einer späten Primärübernahme (auslaufender Vorgänger)
+                # bekommt die neue Instanz die volle Startfrist von 15 s.
+                primary_started = True
+                deadline = time.monotonic() + 15
             status = child.poll()
             if status is not None:
                 # Exit 0: Bestehende Instanz hat den Aufruf übernommen.
-                return status == 0 or ack.exists()
+                if status == 0 or _is_ready_ack(_ack_status(ack)):
+                    return StartupStatus.STARTED
+                return (
+                    StartupStatus.HANDOFF_FAILED
+                    if status == HANDOFF_FAILED_EXIT_CODE
+                    else StartupStatus.FAILED
+                )
             time.sleep(0.1)
-        if ack.exists():
-            return True
+        if _is_ready_ack(_ack_status(ack)):
+            return StartupStatus.STARTED
         status = child.poll()
         if status is not None:
-            return status == 0 or ack.exists()
+            if status == 0 or _is_ready_ack(_ack_status(ack)):
+                return StartupStatus.STARTED
+            return (
+                StartupStatus.HANDOFF_FAILED
+                if status == HANDOFF_FAILED_EXIT_CODE
+                else StartupStatus.FAILED
+            )
         # Bis nach dem letzten Gruppensignal bleibt der Leiter unreaped.
         # So kann seine PID während der Schonfrist nicht neu vergeben werden.
         try:
@@ -51,8 +93,14 @@ def start_and_wait(bundle):
                 os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-        child.wait()
-    return False
+        returncode = child.wait()
+        # Nach erzwungener Beendigung zählt nur eine bestätigte Übergabe an eine
+        # andere Instanz, nicht die eigene Bereitschaft des getöteten Prozesses.
+        if _ack_status(ack) == "handoff":
+            return StartupStatus.STARTED
+        if returncode == HANDOFF_FAILED_EXIT_CODE:
+            return StartupStatus.HANDOFF_FAILED
+        return StartupStatus.FAILED
 
 
 def main():
@@ -64,13 +112,26 @@ def main():
         except OSError:
             print("Stille Post konnte den Diagnoseaufruf nicht starten.", file=sys.stderr)
             return 1
-    from update import UpdateError, Updater
+    from update import UpdateError, Updater, migrate_desktop_entries
 
     updater = Updater(bundle)
     activation = updater.activation()
+    if activation is not None:
+        try:
+            migrate_desktop_entries(bundle)
+        except (OSError, RuntimeError, UnicodeError):
+            print("Stille Post konnte den bisherigen Starter nicht aktualisieren.", file=sys.stderr)
     for attempt in range(2):
-        if start_and_wait(bundle):
+        outcome = start_and_wait(bundle)
+        if outcome is StartupStatus.STARTED or outcome is True:
             return 0
+        if outcome is StartupStatus.HANDOFF_FAILED:
+            print(
+                "Eine bestehende Instanz von Stille Post antwortet nicht. "
+                "Die aktive Version bleibt unverändert.",
+                file=sys.stderr,
+            )
+            return HANDOFF_FAILED_EXIT_CODE
         if attempt == 0 and activation is not None:
             try:
                 updater.rollback(activation)

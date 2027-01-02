@@ -1,5 +1,4 @@
 #include "app_controller.h"
-#include "desktop_entry.h"
 #include <QtTest>
 #include <cmath>
 #include <stdexcept>
@@ -30,13 +29,6 @@ QJsonDocument read(QString path) {
 }
 void run() {
   QTemporaryDir directory;
-  const auto desktopPath = directory.filePath("stillepost.desktop");
-  const QByteArray exec = R"("/home/Name%%f\n/.local/bin/stillepost")";
-  QFile desktop(desktopPath);
-  check(desktop.open(QIODevice::WriteOnly), "Desktop-Fixture fehlt");
-  desktop.write("[Desktop Entry]\nExec=" + exec + "\n[Desktop Action Other]\nExec=andere\n");
-  desktop.close();
-  check(installedDesktopExec(desktopPath) == exec, "Desktop-Escapes für Autostart verändert");
   const auto configPath = directory.path() + "/config.json";
   const auto historyPath = directory.path() + "/data/history.json";
   qputenv("STILLEPOST_CONFIG", configPath.toUtf8());
@@ -373,6 +365,94 @@ void run() {
   restart->accept();
   qInfo() << "PASS whisper-save-requires-restart";
 
+  // Ein wiederholtes showSettings() darf ungespeicherte Änderungen im offenen
+  // Einstellungsfenster nicht verwerfen.
+  controller.showSettings("general");
+  preview = settings->findChild<QCheckBox *>("ui.previewBeforePaste");
+  check(preview && preview->isChecked(), "Einstellungsdialog fehlt");
+  preview->setChecked(false);
+  controller.showSettings();
+  preview = settings->findChild<QCheckBox *>("ui.previewBeforePaste");
+  check(preview && !preview->isChecked(),
+        "Wiederholtes Öffnen verwarf ungespeicherte Änderungen");
+  QTest::mouseClick(control(settings, trKey("common.cancel", "Cancel")),
+                    Qt::LeftButton);
+  qInfo() << "PASS settings-show-idempotent";
+
+  // Ein extern entfernter Autostart-Eintrag darf beim Speichern einer anderen
+  // Einstellung nicht erneut aktiviert werden.
+  SettingsWindow autostartDialog;
+  std::optional<bool> observedAutostartChange = true;
+  bool saveSignalReceived = false;
+  QObject::connect(&autostartDialog, &SettingsWindow::saveRequested,
+                   [&](QJsonObject, QJsonObject, std::optional<bool> change) {
+                     saveSignalReceived = true;
+                     observedAutostartChange = change;
+                   });
+  QJsonObject autostartConfig = read(configPath).object();
+  setJsonValue(autostartConfig, "linux.startAtLogin", true);
+  autostartDialog.present(autostartConfig, {}, "general", true);
+  auto otherOption =
+      autostartDialog.findChild<QCheckBox *>("ui.previewBeforePaste");
+  check(otherOption, "Vergleichsoption im Autostart-Test fehlt");
+  otherOption->toggle();
+  QTest::mouseClick(control(&autostartDialog, trKey("common.save", "Save")),
+                    Qt::LeftButton);
+  check(saveSignalReceived && !observedAutostartChange.has_value(),
+        "Unveränderter Autostart-Schalter meldete eine Autostart-Änderung");
+  autostartDialog.reject();
+
+  saveSignalReceived = false;
+  autostartDialog.present(autostartConfig, {}, "general", true);
+  auto autostartCheck =
+      autostartDialog.findChild<QCheckBox *>("linux.startAtLogin");
+  check(autostartCheck && autostartCheck->isChecked(),
+        "Autostart-Schalter fehlt");
+  autostartCheck->setChecked(false);
+  QTest::mouseClick(control(&autostartDialog, trKey("common.save", "Save")),
+                    Qt::LeftButton);
+  check(saveSignalReceived && observedAutostartChange.has_value() &&
+            !*observedAutostartChange,
+        "Bewusst abgeschalteter Autostart meldete keine Änderung");
+  autostartDialog.reject();
+  qInfo() << "PASS autostart-change-tracking";
+}
+
+void runBackgroundShowTest() {
+  QTemporaryDir directory;
+  const auto configPath = directory.path() + "/config.json";
+  const auto historyPath = directory.path() + "/data/history.json";
+  qputenv("STILLEPOST_CONFIG", configPath.toUtf8());
+  qputenv("STILLEPOST_APP_SUPPORT", (directory.path() + "/data").toUtf8());
+  QDir().mkpath(directory.path() + "/data");
+  QFile config(configPath);
+  check(config.open(QIODevice::WriteOnly), "Konfigurationsfixture fehlt");
+  config.write(
+      R"({"whisper":{"autostart":false},"cleanup":{"enabled":false},"bridge":{"enabled":false},"linux":{"startAtLogin":false}})");
+  config.close();
+  QFile entries(historyPath);
+  check(entries.open(QIODevice::WriteOnly), "Verlaufsfixture fehlt");
+  entries.write("[]");
+  entries.close();
+
+  AppController controller(true);
+  // Direkt nach dem Start liegt noch keine Konfiguration vor: toggle wird
+  // abgelehnt, show dagegen für den Abschluss der Initialisierung vorgemerkt.
+  check(!controller.handleStartupCommand("toggle"),
+        "toggle wurde vor abgeschlossener Initialisierung angenommen");
+  check(controller.handleStartupCommand("show"),
+        "show wurde vor abgeschlossener Initialisierung abgelehnt");
+  check(controller.handleStartupCommand("show"),
+        "Wiederholtes show vor Initialisierung wurde abgelehnt");
+
+  SettingsWindow *settings = nullptr;
+  wait([&] {
+    for (auto widget : QApplication::topLevelWidgets())
+      if (auto value = qobject_cast<SettingsWindow *>(widget))
+        settings = value;
+    return settings && settings->isVisible();
+  });
+  qInfo() << "PASS background-show-queued-until-init";
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -384,7 +464,18 @@ int main(int argc, char **argv) {
   loadTranslations();
   applyAppearance(app);
   try {
+    if (app.arguments().contains("--background-show-test")) {
+      runBackgroundShowTest();
+      return 0;
+    }
     run();
+    QProcess background;
+    background.start(app.applicationFilePath(),
+                     {"--background", "--background-show-test"});
+    check(background.waitForFinished(15000) &&
+              background.exitStatus() == QProcess::NormalExit &&
+              background.exitCode() == 0,
+          "Hintergrundstart mit vorgemerktem show schlug fehl");
     return 0;
   } catch (const std::exception &error) {
     qCritical() << error.what();

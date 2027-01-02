@@ -1,6 +1,7 @@
 # Build-Artefakte
 .build/
 build/
+dist/
 
 # Release-Artefakte aus ./release.sh — gehören ans GitHub-Release, nicht ins Repo
 /StillePost-*.dmg

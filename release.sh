@@ -87,7 +87,7 @@ fi
 VERSION="$(cat VERSION)"
 APP="build/StillePost.app"
 STAGED_DMG="build/StillePost-$VERSION.dmg"
-FINAL_DMG="StillePost-$VERSION.dmg"
+FINAL_DMG="dist/StillePost-$VERSION.dmg"
 FINAL_CHECKSUM="$FINAL_DMG.sha256"
 
 # Genau EIN Release-Lauf je Arbeitsverzeichnis.
@@ -238,6 +238,7 @@ trap 'abort_release 143' TERM
 # Für die Prüfsumme bleibt der Staging-Hardlink bis NACH dem Eigentumsmarker
 # bestehen. So kann der Trap auch das winzige Signal-Fenster direkt nach link(2)
 # über die gemeinsame Inode-Identität erkennen.
+mkdir -p "$(dirname "$FINAL_DMG")"
 if ! link "$STAGED_CHECKSUM" "$FINAL_CHECKSUM"; then
     echo "FEHLER: Release-Artefakt konnte nicht atomar angelegt werden (existiert es inzwischen?): $FINAL_CHECKSUM" >&2
     exit 5

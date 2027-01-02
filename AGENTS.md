@@ -64,6 +64,10 @@ Kontext, Satzgrenzen und konsistente Zeichensetzung verloren gehen.
 - Keep-alive: primäres Modell standardmäßig `2h`, Fallbacks `30m`. `-1` bleibt
   optional für dauerhaftes Laden; nur dann darf der periodische Warm-up laufen.
 - Erfolg löscht die temporäre WAV-Datei. Jeder Fehler behält sie zur Diagnose.
+- Fachbegriffserkennung darf keine manuelle Wörterbuchpflege voraussetzen:
+  Automatische Begriffsauswahl wertet den lokalen Diktatverlauf gegen einen festen
+  Katalog aus (im Vergleich ergiebiger als Chat-Transkripte) und benötigt im
+  Betrieb keinen dauerhaften Zugriff auf Chats.
 
 ## Datenschutz und Secrets
 
@@ -148,7 +152,6 @@ Artefakte sind nicht autoritativ und dürfen keine versteckten Projektregeln tra
 
 ## Verzeichnisstruktur
 
-- [CLAUDE.md](CLAUDE.md) — Symlink auf diesen Kanon.
 - [README.md](README.md) und [README.de.md](README.de.md) — Nutzung, Installation
   und Architektur in beiden Sprachen.
 - [backlog.md](backlog.md) — einzige aktive Projektliste.

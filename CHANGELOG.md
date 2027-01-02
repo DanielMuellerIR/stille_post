@@ -10,6 +10,24 @@ Messwerte, verworfene Alternativen, Fallstricke — steht im jeweils genannten
 Commit; hier steht nur, was sich für den Nutzer geändert hat. Ab 0.8.2 wird die
 Datei mit dem Versions-Bump fortgeschrieben.
 
+## [0.9.65] — 2027-01-02
+
+### Korrigiert
+
+- Linux unterscheidet Übergabefehler beim Start von Fehlern des Primärstarts, wiederholt die Übergabe an eine auslaufende Vorinstanz begrenzt, gibt globale X11-Tastenkürzel vor dem Schließen des Start-Sockets frei und startet die 15-Sekunden-Startfrist nach später Primärübernahme neu, statt ein gültiges Update zurückzurollen.
+- Linux merkt Öffnungsaufrufe (`show`) während eines `--background`-Starts bis zum Abschluss der Initialisierung vor, trennt Übergabe- und Eigenbereitschafts-Quittung beim Startabbruch und bewahrt ungespeicherte Eingaben beim wiederholten Öffnen der Einstellungen.
+- Linux ändert die Autostart-Desktop-Datei beim Speichern der Einstellungen nur noch, wenn der Autostart-Schalter tatsächlich umgestellt wurde, und erkennt Leerzeichen um `=` in manuell bearbeiteten Autostart-Dateien.
+- Die macOS-Modellinstallation endet bei fehlgeschlagenem Veröffentlichen konsistent mit Exit-Code 1.
+
+## [0.9.64] — 2026-12-29
+
+### Korrigiert
+
+- Linux behält offene Löschaufträge bei vorübergehenden Dateisystemfehlern und prüft neue Pakete ohne geerbte Bibliothekspfade.
+- Linux aktualisiert frühere Starter nach einem Menü-Update. Beim Autostart zeigt der Schalter den vorhandenen Eintrag an, und von Hand geänderte Einträge bleiben erhalten.
+- Linux bestätigt die Übergabe an eine laufende Instanz und prüft die Bestätigung vor einem Versionsrückfall erneut.
+- Die macOS-Modellinstallation veröffentlicht Dateien unter dem exakten Zielnamen und schützt einen währenddessen angelegten Ordner.
+
 ## [0.9.63] — 2026-12-28
 
 ### Korrigiert

@@ -8,11 +8,15 @@
 #include "settings_window.h"
 #include "test_dictation_window.h"
 #include "x11_hotkeys.h"
+#include <functional>
+#include <optional>
 class AppController final : public QObject {
   Q_OBJECT
 public:
   explicit AppController(bool isolated, QObject *parent = nullptr);
   ~AppController() override;
+  void setBeforeShutdown(std::function<void()> callback);
+  bool handleStartupCommand(const QByteArray &command);
   void showSettings(QString tab = {});
   void showHistory();
   void toggle();
@@ -94,11 +98,14 @@ private:
   QPointer<AudioImportWindow> importWindow;
   QString sessionKind = "dictation";
   QString state = "idle", hotkeyText, targetToken, captureRequest,
-          selectionToken;
+          selectionToken, pendingSettingsTab;
   QHash<QString, QString> pendingInsertions, pendingNotes;
+  std::function<void()> beforeShutdown;
+  std::optional<bool> pendingAutostart;
   bool hotkeyReady = false, accessible = false, isolated = false, held = false,
        pendingHold = false, capturingTarget = false, initialized = false,
-       shutdown = false, updating = false;
+       shutdown = false, updating = false, pendingShow = false,
+       workerFailed = false;
   bool auxiliaryBusy = false;
   qint64 testBytes = 0;
   double testPeak = -120;

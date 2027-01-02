@@ -355,4 +355,4 @@ Der Sparkle-Feed und seine Release-Automation sind in
 ## Lizenz
 
 [MIT](LICENSE). Die [Drittanbieterhinweise](THIRD-PARTY.md) nennen Komponenten
-und Modelle. Quellversion **0.9.63**. [Änderungsprotokoll](CHANGELOG.md).
+und Modelle. Quellversion **0.9.65**. [Änderungsprotokoll](CHANGELOG.md).

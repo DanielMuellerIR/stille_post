@@ -1,4 +1,5 @@
 #include "app_controller.h"
+#include "startup_ack.h"
 #include <QFontDatabase>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -177,35 +178,34 @@ int main(int argc, char **argv) {
       QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) +
       "/stillepost-" + QString::number(getuid()) +
       (multiple ? "-test-" + QString::number(getpid()) : QString());
-  QLocalSocket client;
-  client.connectToServer(socket);
-  if (client.waitForConnected(200)) {
-    client.write(app.arguments().contains("--toggle") ? "toggle" : "show");
-    client.flush();
-    client.waitForBytesWritten(500);
-    return 0;
-  }
   QLocalServer server;
-  server.setSocketOptions(QLocalServer::UserAccessOption);
-  QLocalServer::removeServer(socket);
-  if (!server.listen(socket))
+  const QByteArray command =
+      app.arguments().contains("--toggle") ? "toggle" : "show";
+  switch (resolveStartupInstance(server, socket, command)) {
+  case StartupResolution::HandedOff:
+    return 0;
+  case StartupResolution::HandoffFailed:
+    return startupHandoffFailedExitCode;
+  case StartupResolution::ListenFailed:
     return 1;
+  case StartupResolution::BecomePrimary:
+    // Primärübernahme melden, damit der Launcher die volle Startfrist ab
+    // diesem Zeitpunkt bemisst.
+    confirmStartup("starting");
+    break;
+  }
   loadTranslations();
   applyAppearance(app);
   AppController controller(smoke);
+  // Beim Beenden zuerst X11-Tastengriffe freigeben und erst danach den
+  // lokalen Listener schließen — noch vor dem Worker-Shutdown.
+  controller.setBeforeShutdown([&server] { server.close(); });
   QObject::connect(&server, &QLocalServer::newConnection, &app, [&] {
-    auto connection = server.nextPendingConnection();
-    QObject::connect(connection, &QLocalSocket::readyRead, &app,
-                     [&, connection] {
-                       auto command = connection->read(16);
-                       if (command == "toggle")
-                         controller.toggle();
-                       else if (command == "show") {
-                         controller.showSettings();
-                       }
-                       connection->disconnectFromServer();
-                       connection->deleteLater();
-                     });
+    while (auto *peer = server.nextPendingConnection()) {
+      acceptStartup(peer, [&](const QByteArray &received) {
+        return controller.handleStartupCommand(received);
+      });
+    }
   });
   return app.exec();
 }

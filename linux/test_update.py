@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 import launcher
+import update
 from update import Updater, UpdateError, PRODUCT, install_workspace, update_lock
 
 
@@ -58,6 +59,10 @@ class UpdateTests(unittest.TestCase):
             "sha256": "0" * 64,
             "url": "https://github.com/DanielMuellerIR/stille_post/releases/download/v0.9.48/StillePost-linux.tar.gz",
         }
+        # Die signierten Fixture-Manifeste modellieren ein Linux-x86_64-Paket.
+        # Der Host-Loader wird weiterhin im gesonderten Linux-Test geprüft.
+        self.enterContext(patch.object(update.platform, "machine", return_value="x86_64"))
+        self.enterContext(patch.object(update.platform, "libc_ver", return_value=("glibc", "2.39")))
         self.updater = Updater(self.bundle)
 
     def sign(self):
@@ -220,6 +225,43 @@ class UpdateTests(unittest.TestCase):
             STILLEPOST_SKIP_MODEL_SETUP="1",
         )
 
+    def test_update_probes_cannot_load_an_inherited_only_dependency(self):
+        version = "0.9.48"
+        inherited = self.root / "host-lib"
+        inherited.mkdir()
+        (inherited / "libfixture.so").touch()
+        probe = ('oldIFS=$IFS; IFS=:; for path in $LD_LIBRARY_PATH; do '
+                 'if [ -e "$path/libfixture.so" ]; then exit 0; fi; done; IFS=$oldIFS; exit 42\n')
+        for failing in ('--version', '--smoke-test'):
+            with self.subTest(failing=failing):
+                source = self.root / f"source-{version}"
+                if source.exists():
+                    shutil.rmtree(source)
+                source = self.install_source(version, probe if failing == '--smoke-test' else 'exit 0\n')
+                if failing == '--version':
+                    (source / "bin/stillepost-linux").write_text("#!/bin/sh\n" + probe)
+                (source / "linux-build.json").write_text(json.dumps({"build": self.data["build"]}))
+                shutil.copy2(self.public, source / "update-public.pem")
+                archive = self.root / "update.tar.gz"
+                with tarfile.open(archive, "w:gz") as tar:
+                    tar.add(source, arcname="StillePost.AppDir")
+                self.data.update(size=archive.stat().st_size,
+                                 sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+                self.sign()
+                downloads = {self.updater.feed: self.manifest, self.updater.feed + ".sig": self.signature,
+                             self.data["url"]: archive}
+
+                def copy_download(url, target, _limit):
+                    return shutil.copyfile(downloads[url], target).stat().st_size
+
+                with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root), "LD_LIBRARY_PATH": str(inherited)}), \
+                        patch.object(self.updater, "download", side_effect=copy_download):
+                    with self.assertRaises(subprocess.CalledProcessError) as error:
+                        self.updater.install()
+                    self.assertEqual(error.exception.cmd[1], failing)
+                    self.assertEqual(error.exception.returncode, 42)
+                self.assertEqual((self.bundle.parent / "current").resolve(), self.bundle)
+
     def test_local_installer_quotes_paths_and_ignores_relative_xdg_data_home(self):
         source = self.install_source("0.9.48", 'printf "%s" "$1"\n')
         env = self.install_environment()
@@ -258,6 +300,93 @@ class UpdateTests(unittest.TestCase):
         desktop = (link / f"applications/{PRODUCT}.desktop").read_text()
         self.assertIn(f"Icon={link}/stillepost/app/current/icon.png", desktop)
 
+    def test_updated_launcher_migrates_generated_starter_before_relocation(self):
+        source = self.install_source("0.9.48", 'if [ -n "${STILLEPOST_STARTUP_ACK:-}" ]; then printf ready > "$STILLEPOST_STARTUP_ACK"; else printf "%s" "$1"; fi\n')
+        env = self.install_environment()
+        home_with_specials = self.root / "home %name"
+        home_with_specials.mkdir()
+        env["HOME"] = str(home_with_specials)
+        first = self.root / "physical %dir"
+        first.mkdir()
+        link = self.root / "linked %dir"
+        link.symlink_to(first)
+        env["XDG_DATA_HOME"] = str(link)
+        subprocess.run([source / "install.sh"], env=env, check=True, capture_output=True)
+        wrapper = home_with_specials / ".local/bin/stillepost"
+        desktop = link / f"applications/{PRODUCT}.desktop"
+        # Unabhängige historische Alt-Fixtures (physischer Zielpfad mit Leerzeichen und %).
+        historical_wrapper = (
+            "#!/bin/sh\n"
+            f"exec python3 '{first}/stillepost/app/current/launcher.py' \"$@\"\n"
+        )
+        historical_desktop = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Stille Post\n"
+            "Comment=Lokales Diktat mit Whisper\n"
+            f'Exec="{home_with_specials.as_posix().replace("%", "%%")}/.local/bin/stillepost"\n'
+            f"Icon={first}/stillepost/app/current/icon.png\n"
+            "Terminal=false\n"
+            "Categories=Utility;Audio;\n"
+            "StartupWMClass=stillepost\n"
+        )
+        expected_wrapper = (
+            "#!/bin/sh\n"
+            f"exec python3 '{link}/stillepost/app/current/launcher.py' \"$@\"\n"
+        )
+        expected_desktop = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Stille Post\n"
+            "Comment=Lokales Diktat mit Whisper\n"
+            f'Exec="{home_with_specials.as_posix().replace("%", "%%")}/.local/bin/stillepost"\n'
+            f"Icon={link}/stillepost/app/current/icon.png\n"
+            "Terminal=false\n"
+            "Categories=Utility;Audio;\n"
+            "StartupWMClass=stillepost\n"
+        )
+        wrapper.write_text(historical_wrapper, encoding="utf-8")
+        desktop.write_text(historical_desktop, encoding="utf-8")
+        subprocess.run([wrapper], env=env, check=True, capture_output=True)
+        self.assertEqual(wrapper.read_text(encoding="utf-8"), expected_wrapper)
+        self.assertEqual(desktop.read_text(encoding="utf-8"), expected_desktop)
+        # Bereits migrierte Dateien bleiben bei einem zweiten Start unverändert.
+        subprocess.run([wrapper], env=env, check=True, capture_output=True)
+        self.assertEqual(wrapper.read_text(encoding="utf-8"), expected_wrapper)
+        self.assertEqual(desktop.read_text(encoding="utf-8"), expected_desktop)
+        second = first.rename(self.root / "moved %dir")
+        link.unlink()
+        link.symlink_to(second)
+        result = subprocess.run([wrapper, "--cli"], env=env, check=True, capture_output=True)
+        self.assertEqual(result.stdout, b"--cli")
+
+    def test_migration_preserves_manually_edited_desktop_entry(self):
+        source = self.install_source("0.9.48", 'printf ready > "$STILLEPOST_STARTUP_ACK"\n')
+        env = self.install_environment()
+        first = self.root / "physical"
+        first.mkdir()
+        link = self.root / "linked"
+        link.symlink_to(first)
+        env["XDG_DATA_HOME"] = str(link)
+        subprocess.run([source / "install.sh"], env=env, check=True, capture_output=True)
+        desktop = link / f"applications/{PRODUCT}.desktop"
+        custom = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Stille Post\n"
+            "Comment=Lokales Diktat mit Whisper\n"
+            f'Exec="{env["HOME"]}/.local/bin/stillepost"\n'
+            f"Icon={first}/stillepost/app/current/icon.png\n"
+            "Terminal=false\n"
+            "Categories=Utility;Audio;\n"
+            "StartupWMClass=stillepost\n"
+            "Hidden=true\n"
+        )
+        desktop.write_text(custom, encoding="utf-8")
+        wrapper = pathlib.Path(env["HOME"]) / ".local/bin/stillepost"
+        subprocess.run([wrapper], env=env, check=True, capture_output=True)
+        self.assertEqual(desktop.read_text(encoding="utf-8"), custom)
+
     def test_local_installer_rejects_library_path_separators_before_copying(self):
         source = self.install_source("0.9.48", "exit 0\n")
         env = self.install_environment()
@@ -283,6 +412,11 @@ class UpdateTests(unittest.TestCase):
                        input=b"int fixture(void); int main(void) { return fixture(); }", check=True)
         self.assertNotEqual(subprocess.run([executable], capture_output=True).returncode, 0)
         subprocess.run([source / "AppRun", "--cli"], check=True)
+        inherited = lib.rename(self.root / "host-library")
+        with patch.dict(os.environ, {"LD_LIBRARY_PATH": str(inherited)}):
+            subprocess.run([executable], check=True)
+            with self.assertRaises(subprocess.CalledProcessError):
+                Updater._probe_local_bundle(source)
         source = source.rename(self.root / "source:colon")
         result = subprocess.run([source / "AppRun", "--cli"], capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
@@ -450,6 +584,128 @@ class UpdateTests(unittest.TestCase):
                 patch.object(launcher.os, "killpg") as kill:
             self.assertTrue(launcher.start_and_wait(self.bundle))
         kill.assert_not_called()
+
+    def test_launcher_checks_handoff_ack_after_group_shutdown(self):
+        for payload, expected in (
+            ("handoff", launcher.StartupStatus.STARTED),
+            ("ready", launcher.StartupStatus.FAILED),
+            ("starting", launcher.StartupStatus.FAILED),
+            ("", launcher.StartupStatus.FAILED),
+            (None, launcher.StartupStatus.FAILED),
+        ):
+            with self.subTest(payload=payload):
+                child = MagicMock(pid=321)
+                child.poll.return_value = None
+
+                def finish():
+                    if payload is not None:
+                        pathlib.Path(
+                            spawn.call_args.kwargs["env"]["STILLEPOST_STARTUP_ACK"]
+                        ).write_text(payload, encoding="utf-8")
+                    return 0
+
+                child.wait.side_effect = finish
+                with patch.object(launcher.subprocess, "Popen", return_value=child) as spawn, \
+                        patch.object(launcher.time, "monotonic", side_effect=[0, 0, 15]), \
+                        patch.object(launcher.time, "sleep"), patch.object(launcher.os, "killpg"):
+                    outcome = launcher.start_and_wait(self.bundle)
+                    self.assertIs(outcome, expected)
+                    self.assertEqual(bool(outcome), expected is launcher.StartupStatus.STARTED)
+
+    def test_launcher_extends_deadline_once_after_primary_takeover(self):
+        # Nach einer späten Primärübernahme ("starting" bei t=10s) bekommt die
+        # neue Instanz eine frische 15s-Frist (bis t=25s) für "ready".
+        step = {"count": 0}
+
+        def advance(_):
+            ack = pathlib.Path(spawn.call_args.kwargs["env"]["STILLEPOST_STARTUP_ACK"])
+            step["count"] += 1
+            if step["count"] == 1:
+                ack.write_text("starting", encoding="utf-8")
+            elif step["count"] == 2:
+                ack.write_text("ready", encoding="utf-8")
+
+        child = MagicMock(pid=456)
+        child.poll.return_value = None
+        # t=0 (Start) -> t=0 (Loop 1, noch leer) -> sleep1 schreibt "starting" ->
+        # t=10 (Loop 2, "starting" verlängert Frist auf 10+15=25) ->
+        # sleep2 schreibt "ready" -> t=18 (Loop 3, < 25, "ready" erkannt).
+        with patch.object(launcher.subprocess, "Popen", return_value=child) as spawn, \
+                patch.object(launcher.time, "monotonic", side_effect=[0, 0, 10, 10, 18]), \
+                patch.object(launcher.time, "sleep", side_effect=advance), \
+                patch.object(launcher.os, "killpg") as kill:
+            outcome = launcher.start_and_wait(self.bundle)
+            self.assertIs(outcome, launcher.StartupStatus.STARTED)
+        kill.assert_not_called()
+
+        # Bleibt "starting" über die verlängerte Frist hinaus stehen, bricht
+        # der Launcher trotzdem ab.
+        stuck = MagicMock(pid=457)
+        stuck.poll.return_value = None
+        stuck.wait.return_value = -9
+
+        def write_starting(_):
+            ack = pathlib.Path(spawn_stuck.call_args.kwargs["env"]["STILLEPOST_STARTUP_ACK"])
+            ack.write_text("starting", encoding="utf-8")
+
+        with patch.object(launcher.subprocess, "Popen", return_value=stuck) as spawn_stuck, \
+                patch.object(launcher.time, "monotonic", side_effect=[0, 0, 10, 10, 25]), \
+                patch.object(launcher.time, "sleep", side_effect=write_starting), \
+                patch.object(launcher.os, "killpg") as kill_stuck:
+            outcome = launcher.start_and_wait(self.bundle)
+            self.assertIs(outcome, launcher.StartupStatus.FAILED)
+        self.assertTrue(kill_stuck.called)
+
+    def test_launcher_keeps_active_version_when_handoff_to_silent_socket_fails(self):
+        import socket as sockmod
+
+        env = self.install_environment()
+        previous = self.install_source("0.9.48", 'printf ready > "$STILLEPOST_STARTUP_ACK"\n')
+        # Simuliert eine neue Version, die sich mit einem verzögerten/stummen
+        # Vorgänger-Socket verbindet und nach erschöpftem Retry-Budget mit
+        # HANDOFF_FAILED_EXIT_CODE (75) endet.
+        newer_script = (
+            'python3 - "$STILLEPOST_TEST_SOCKET" <<\'PY\'\n'
+            'import socket, sys\n'
+            's = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n'
+            's.settimeout(0.2)\n'
+            's.connect(sys.argv[1])\n'
+            's.sendall(b"show")\n'
+            'try:\n'
+            '    s.recv(16)\n'
+            'except TimeoutError:\n'
+            '    sys.exit(75)\n'
+            'sys.exit(1)\n'
+            'PY\n'
+        )
+        newer = self.install_source("0.9.49", newer_script)
+        for source in (previous, newer):
+            subprocess.run(
+                [source / "install.sh"], env=env, check=True, capture_output=True
+            )
+        current = self.bundle.parent / "current"
+        self.assertEqual(current.resolve().name, "0.9.49")
+
+        with tempfile.TemporaryDirectory(prefix="sp-sock-") as sock_dir:
+            socket_path = os.path.join(sock_dir, "stillepost")
+            server = sockmod.socket(sockmod.AF_UNIX, sockmod.SOCK_STREAM)
+            server.bind(socket_path)
+            server.listen(1)
+            try:
+                env["STILLEPOST_TEST_SOCKET"] = socket_path
+                result = subprocess.run(
+                    [self.root / "home/.local/bin/stillepost"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+            finally:
+                server.close()
+
+        self.assertEqual(result.returncode, launcher.HANDOFF_FAILED_EXIT_CODE)
+        self.assertEqual(current.resolve().name, "0.9.49")
+        self.assertIn("bleibt unverändert", result.stderr)
 
     def test_rollback_checks_the_activation_even_after_switching_back(self):
         source = self.install_source("0.9.48", "exit 0\n")
@@ -626,6 +882,29 @@ class UpdateTests(unittest.TestCase):
                 raise UpdateError("Fixture-Installationsfehler")
         self.assertFalse(work.exists())
         self.assertFalse((root / ".pending-install").exists())
+
+    def test_workspace_retry_keeps_marker_when_lstat_temporarily_fails(self):
+        root = self.bundle.parent
+        source = self.install_source("0.9.48", "exit 0\n")
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root)}), \
+                patch("update.remove_install_tree", side_effect=OSError("Fixture-E/A-Fehler")):
+            Updater(source).install_local()
+        marker, = root.glob(".cleanup-*")
+        work, = (path for path in root.glob(".install-*") if path.is_dir())
+        original_lstat = pathlib.Path.lstat
+
+        def lstat(path):
+            if path == work:
+                raise OSError("Fixture-E/A-Fehler")
+            return original_lstat(path)
+
+        with patch.object(pathlib.Path, "lstat", lstat):
+            update.retry_workspace_cleanup(root)
+        self.assertTrue(marker.exists())
+        self.assertTrue(work.exists())
+        update.retry_workspace_cleanup(root)
+        self.assertFalse(marker.exists())
+        self.assertFalse(work.exists())
 
     def test_workspace_io_error_does_not_report_committed_install_as_failed(self):
         source = self.install_source("0.9.48", "exit 0\n")

@@ -9,6 +9,14 @@
 - Whisper `language=auto` kann kurze deutsche Segmente übersetzen. Für verlässliches
   deutsches Diktat eine feste Sprache anbieten/empfehlen; der E2E-Test verwendet eine
   feste Sprache.
+- Signaltöne strikt außerhalb der Mikrofonaufnahme abspielen: Startton vollständig vor
+  Aufnahmebeginn beenden und Stoppton erst nach dem Schließen des Mikrofons auslösen,
+  da Whisper mitgeschnittene Töne sonst als Sprache erkennen kann. Bei auffälligen
+  Einfügungen zuerst Rohtext und bereinigten Verlaufstext vergleichen.
+- Vor jeder Neuregistrierung eines Carbon-Hotkeys (z. B. beim Speichern der
+  Einstellungen) zuerst den alten Hotkey abmelden und den Rückgabestatus von
+  `RegisterEventHotKey` prüfen, da Carbon eine Doppelbelegung ablehnt und sonst kein
+  aktiver Hotkey verbleibt.
 - TCC-Freigaben hängen an Signatur und Bundle-Identität. Release-/Testsignaturen nicht
   beiläufig wechseln. Eine Developer-ID-Signatur stabilisiert Freigaben.
 - Notarisierte Builds benötigen das Audio-Entitlement. Alle eingebetteten Binaries,

@@ -42,17 +42,30 @@ SettingsWindow::SettingsWindow(QWidget *parent) : QDialog(parent) {
   connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
   connect(save, &QPushButton::clicked, this, [this] {
     save->setEnabled(false);
-    emit saveRequested(draft, expected);
+    const bool currentAutostart =
+        jsonValue(draft, "linux.startAtLogin").toBool();
+    std::optional<bool> autostartChange;
+    if (currentAutostart != initialAutostart)
+      autostartChange = currentAutostart;
+    emit saveRequested(draft, expected, autostartChange);
   });
   connect(this, &QDialog::finished, this,
           [this] { emit hotkeyCapture(false); });
 }
 void SettingsWindow::present(QJsonObject configuration, QJsonArray available,
-                             QString tab) {
-  draft = configuration;
-  expected = configuration;
-  devices = available;
-  rebuild();
+                             QString tab, bool autostart) {
+  // Bereits geöffnete Einstellungen behalten den laufenden Entwurf, damit
+  // wiederholte "show"-Aufrufe ungespeicherte Änderungen nicht verwerfen.
+  if (!isVisible()) {
+    draft = configuration;
+    expected = configuration;
+    initialAutostart = autostart;
+    // Das Desktop-Dateisystem entscheidet über den Schalter. Der Worker
+    // vergleicht beim Speichern weiterhin die ursprüngliche Konfiguration.
+    setJsonValue(draft, "linux.startAtLogin", autostart);
+    devices = available;
+    rebuild();
+  }
   const QStringList names{"allgemein",   "profile",         "apps",
                           "bereinigung", "spracherkennung", "aufnahme",
                           "verlauf"};
@@ -63,7 +76,10 @@ void SettingsWindow::present(QJsonObject configuration, QJsonArray available,
                 .indexOf(tab);
   if (index >= 0)
     tabs->setCurrentIndex(index);
-  show();
+  if (isMinimized())
+    showNormal();
+  else
+    show();
   raise();
   activateWindow();
 }

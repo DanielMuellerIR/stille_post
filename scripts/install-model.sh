@@ -181,7 +181,9 @@ work=$(mktemp -d "$(dirname "$DEST")/.model-stage.XXXXXXXX")
         echo "Fehler: Zielpfad hat sich während des Downloads geändert." >&2
         exit 1
     fi
-    mv -f -h model "$DEST"
+    # rename ersetzt einen Dateinamen exakt. Ein konkurrierend angelegter
+    # Ordner darf weder als Ziel akzeptiert noch als Container verwendet werden.
+    perl -e 'rename($ARGV[0], $ARGV[1]) or do { print STDERR "Fehler: Modell konnte nicht veröffentlicht werden: $!\n"; exit 1; }' -- model "$DEST"
     restore_partial=0
 )
 echo "Fertig: $DEST"

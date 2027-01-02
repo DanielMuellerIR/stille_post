@@ -102,21 +102,26 @@ unset TEST_BAD_MODEL_HASH
 collision_home="$TEST_ROOT/collision-home"
 collision_models="$collision_home/Library/Application Support/StillePost/models"
 collision_target="$collision_models/ggml-large-v3-turbo.bin"
-cat > "$FAKE_BIN/mv" <<'MV'
+cat > "$FAKE_BIN/perl" <<'PERL'
 #!/bin/bash
 set -euo pipefail
-if [[ "$1" == -f && "$3" == model ]]; then
-    if [[ "${TEST_PARTIAL_DIRECTORY:-0}" == 1 ]]; then
-        mkdir "$4.partial"
-        printf 'anderer Inhalt\n' > "$4.partial/fixture"
+if [[ "$1" == -e && "$4" == model ]]; then
+    target=$5
+    if [[ "${TEST_DESTINATION_DIRECTORY:-0}" == 1 ]]; then
+        mkdir "$target"
+        printf 'fremde Datei im Ordner\n' > "$target/model"
+    elif [[ "${TEST_PARTIAL_DIRECTORY:-0}" == 1 ]]; then
+        mkdir "$target.partial"
+        printf 'anderer Inhalt\n' > "$target.partial/fixture"
+        exit 1
     else
-        printf 'andere Teildatei\n' > "$4.partial"
+        printf 'andere Teildatei\n' > "$target.partial"
+        exit 1
     fi
-    exit 1
 fi
-exec /bin/mv "$@"
-MV
-chmod +x "$FAKE_BIN/mv"
+exec /usr/bin/perl "$@"
+PERL
+chmod +x "$FAKE_BIN/perl"
 if run_installer "$collision_home" "$TEST_ROOT/collision.log"; then
     echo "FEHLER: Veröffentlichen hätte scheitern müssen" >&2
     exit 1
@@ -133,7 +138,19 @@ grep -Fxq 'anderer Inhalt' "$collision_target.partial/fixture"
 [[ "$(ls -A "$collision_target.partial")" == fixture ]]
 [[ ! -e "$collision_target" ]]
 [[ -z "$(find "$collision_models" -name '.model-stage.*' -print -quit)" ]]
-rm "$FAKE_BIN/mv"
+rm -rf "$collision_target.partial"
+destination_status=0
+TEST_DESTINATION_DIRECTORY=1 run_installer "$collision_home" "$TEST_ROOT/collision-destination.log" || destination_status=$?
+if [[ "$destination_status" -ne 1 ]]; then
+    echo "FEHLER: Veröffentlichen in den inzwischen belegten Zielordner lieferte Status $destination_status statt 1" >&2
+    exit 1
+fi
+grep -Fq 'Modell konnte nicht veröffentlicht werden' "$TEST_ROOT/collision-destination.log"
+grep -Fxq 'fremde Datei im Ordner' "$collision_target/model"
+[[ "$(ls -A "$collision_target")" == model ]]
+[[ -f "$collision_target.partial" && ! -L "$collision_target.partial" ]]
+[[ -z "$(find "$collision_models" -name '.model-stage.*' -print -quit)" ]]
+rm "$FAKE_BIN/perl"
 
 # Auch die Teildatei darf kein Verweis sein: curl würde beim Fortsetzen sonst
 # eine fremde Datei verändern. Wieder muss der Abbruch vor jedem Netzaufruf kommen.

@@ -1,11 +1,13 @@
 #include "app_controller.h"
 #include "desktop_entry.h"
+#include "startup_ack.h"
 #include <LayerShellQt/Window>
 #include <QFileInfo>
 #include <QProcessEnvironment>
 #include <QSoundEffect>
 #include <cmath>
 #include <qrencode.h>
+#include <utility>
 namespace {
 QPushButton *button(QHBoxLayout *layout, QString title, QObject *owner,
                     std::function<void()> action) {
@@ -33,6 +35,15 @@ AppController::AppController(bool testMode, QObject *parent)
   startWorker();
   rebuildMenu();
 }
+static QString autostartPath() {
+  return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) +
+         "/autostart/stillepost.desktop";
+}
+
+static QString installedLauncher() {
+  return QDir::homePath() + "/.local/bin/stillepost";
+}
+
 void AppController::observeSession() {
   auto sessionBus = QDBusConnection::sessionBus();
   sessionBus.connect("org.freedesktop.ScreenSaver", QString(),
@@ -118,7 +129,9 @@ void AppController::configureTray() {
 }
 void AppController::connectSettingsAndHotkeys() {
   connect(&settings, &SettingsWindow::saveRequested, this,
-          [this](QJsonObject value, QJsonObject expected) {
+          [this](QJsonObject value, QJsonObject expected,
+                 std::optional<bool> autostartChange) {
+            pendingAutostart = autostartChange;
             send({{"command", "saveConfig"},
                   {"config", value},
                   {"expected", expected}});
@@ -325,6 +338,8 @@ void AppController::startWorker() {
   connect(&worker, &QProcess::readyReadStandardError, this,
           [this] { worker.readAllStandardError(); });
   connect(&worker, &QProcess::errorOccurred, this, [this] {
+    if (!shutdown)
+      workerFailed = true;
     notice("Diktierkern konnte nicht gestartet werden. Installation prüfen.",
            true);
   });
@@ -332,6 +347,7 @@ void AppController::startWorker() {
           this, [this](int, auto) {
             audio.stop(false);
             if (!shutdown) {
+              workerFailed = true;
               changeState("error");
               notice("Diktierkern beendet. App bitte neu starten.", true);
             }
@@ -379,10 +395,20 @@ bool AppController::eventFilter(QObject *object, QEvent *event) {
   }
   return QObject::eventFilter(object, event);
 }
+void AppController::setBeforeShutdown(std::function<void()> callback) {
+  beforeShutdown = std::move(callback);
+}
 void AppController::shutdownWorker() {
   if (shutdown)
     return;
   shutdown = true;
+  // Zuerst exklusive X11-Tastengriffe lösen, dann den lokalen Socket schließen,
+  // bevor das bis zu 8 s dauernde Beenden des Workers blockiert.
+  x11.suspend();
+  if (beforeShutdown) {
+    auto callback = std::exchange(beforeShutdown, {});
+    callback();
+  }
   audio.stop(false);
   send({{"command", "quit"}});
   worker.closeWriteChannel();
@@ -475,11 +501,21 @@ void AppController::receive(QJsonObject event) {
     configuration = event["config"].toObject();
     if (!initialized) {
       initialized = true;
-      if (!isolated)
+      if (!isolated) {
         bindHotkeys();
-      const auto tab = qEnvironmentVariable("STILLEPOST_OPEN_SETTINGS");
-      if (!tab.isEmpty() ||
-          !QCoreApplication::arguments().contains("--background"))
+        if (jsonValue(configuration, "linux.startAtLogin").toBool() &&
+            !migrateAutostartEntry(autostartPath(), installedLauncher()))
+          notice("Der bisherige Autostart konnte nicht aktualisiert werden.", true);
+      }
+      const auto tab = !pendingSettingsTab.isEmpty()
+                           ? pendingSettingsTab
+                           : qEnvironmentVariable("STILLEPOST_OPEN_SETTINGS");
+      const bool shouldShow =
+          pendingShow || !tab.isEmpty() ||
+          !QCoreApplication::arguments().contains("--background");
+      pendingShow = false;
+      pendingSettingsTab.clear();
+      if (shouldShow)
         if (tab == "audioimport")
           importAudio();
         else if (tab == "testdictation")
@@ -551,6 +587,7 @@ void AppController::receive(QJsonObject event) {
                   }
                   setJsonValue(configuration, "audio.inputDeviceUID", uid);
                   // Tests ändern ausschließlich die isolierte Konfiguration.
+                  pendingAutostart.reset();
                   send({{"command", "saveConfig"},
                         {"config", configuration},
                         {"expected", expected}});
@@ -567,22 +604,19 @@ void AppController::receive(QJsonObject event) {
       }
       if (!isolated)
         QTimer::singleShot(30000, this, [this] { checkUpdates(true); });
-      QFile ack(qEnvironmentVariable("STILLEPOST_STARTUP_ACK"));
-      if (!ack.fileName().isEmpty() && ack.open(QIODevice::WriteOnly))
-        ack.write("ready");
+      confirmStartup("ready");
     } else if (previous["linux"] != configuration["linux"] && !isolated)
       bindHotkeys();
-    if (!previous.isEmpty() &&
-        jsonValue(previous, "linux.startAtLogin").toBool() !=
-            jsonValue(configuration, "linux.startAtLogin").toBool())
-      setAutostart(jsonValue(configuration, "linux.startAtLogin").toBool());
     rebuildMenu();
   } else if (kind == "historyPolicy") {
     historyPolicy = event;
     rebuildMenu();
   } else if (kind == "configSaved") {
-    // Der Autostart wird nur bei einer expliziten Änderung dieses Schalters
-    // angepasst.
+    // Nur ein tatsächlich geänderter und erfolgreich gespeicherter Schalter
+    // darf den Autostart-Eintrag verändern.
+    const auto autostartChange = std::exchange(pendingAutostart, std::nullopt);
+    if (!isolated && autostartChange.has_value())
+      setAutostart(*autostartChange);
   } else if (kind == "capture") {
     if (event["active"].toBool()) {
       sound("start");
@@ -870,10 +904,35 @@ void AppController::notice(QString text, bool error) {
       "Stille Post", trText(text),
       error ? QSystemTrayIcon::Warning : QSystemTrayIcon::Information, 6000);
 }
+bool AppController::handleStartupCommand(const QByteArray &command) {
+  if (shutdown || workerFailed)
+    return false;
+  if (command == "toggle") {
+    if (!initialized)
+      return false;
+    toggle();
+    return true;
+  }
+  if (command == "show") {
+    showSettings();
+    return true;
+  }
+  return false;
+}
 void AppController::showSettings(QString tab) {
-  if (!initialized)
+  if (shutdown)
     return;
-  settings.present(configuration, audio.devices(), tab);
+  if (!initialized) {
+    // Während des Hintergrundstarts eingegangene Öffnungsaufrufe vormerken,
+    // statt sie vor der ersten Konfiguration still zu verwerfen.
+    pendingShow = true;
+    if (!tab.isEmpty())
+      pendingSettingsTab = tab;
+    return;
+  }
+  const bool autostart = isolated ? jsonValue(configuration, "linux.startAtLogin").toBool()
+                                  : autostartEnabled(autostartPath());
+  settings.present(configuration, audio.devices(), tab, autostart);
   settings.setHotkeyStatus(hotkeyText, hotkeyReady);
 }
 void AppController::showHistory() { history.present(); }
@@ -1180,28 +1239,27 @@ void AppController::cleanupSelection() {
 void AppController::setAutostart(bool enabled) {
   if (isolated)
     return;
-  auto path = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) +
-              "/autostart";
-  QDir().mkpath(path);
-  path += "/stillepost.desktop";
+  const auto path = autostartPath();
+  const auto launcher = installedLauncher();
+  QFileInfo entry(path);
+  if (entry.isSymLink() || entry.exists()) {
+    const auto current = readAutostartEntry(path);
+    if (entry.isSymLink() ||
+        (current != autostartEntry(launcher) && current != autostartEntry(launcher, true))) {
+      notice("Der vorhandene Autostart wurde manuell geändert.", true);
+      return;
+    }
+  }
   if (!enabled) {
-    QFile::remove(path);
+    if (entry.exists() && !QFile::remove(path))
+      notice("Autostart konnte nicht entfernt werden.", true);
     return;
   }
-  auto command = installedDesktopExec(
-      QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
-      "/applications/io.github.danielmuellerir.stillepost.desktop");
-  if (command.isEmpty()) {
+  if (!QFileInfo(launcher).isFile() || !QFileInfo(launcher).isExecutable()) {
     notice("Der installierte Starter für Stille Post wurde nicht gefunden.", true);
     return;
   }
-  QSaveFile file(path);
-  if (file.open(QIODevice::WriteOnly)) {
-    file.write("[Desktop Entry]\nType=Application\nName=Stille Post\nExec=" +
-               command + " --background\nTerminal=false\n");
-    if (!file.commit())
-      notice("Autostart konnte nicht gespeichert werden.", true);
-  } else
+  if (!saveAutostartEntry(path, autostartEntry(launcher)))
     notice("Autostart konnte nicht gespeichert werden.", true);
 }
 void AppController::sound(QString name) {

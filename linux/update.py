@@ -10,6 +10,7 @@ import pathlib
 import platform
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import subprocess
@@ -36,6 +37,61 @@ def data_home():
 
 def install_root():
     return (data_home() / "stillepost/app").resolve()
+
+
+def _publish_desktop_file(path, content, mode):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temporary = pathlib.Path(handle.name)
+        try:
+            handle.write(content)
+            handle.close()
+            temporary.chmod(mode)
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def _desktop_string(value):
+    return (value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+            .replace("\t", "\\t"))
+
+
+def _desktop_exec(path):
+    # Exec wertet erst Desktop-Escapes und dann die gequotete Argumentliste aus.
+    quoted = "".join("\\" + char if char in '\\"$`' else char for char in str(path))
+    return _desktop_string('"' + quoted.replace("%", "%%") + '"')
+
+
+def _desktop_entries(bundle, current, home):
+    launcher = pathlib.Path.home() / ".local/bin/stillepost"
+    desktop = home / "applications" / (PRODUCT + ".desktop")
+    template = (bundle / "stillepost.desktop").read_text(encoding="utf-8")
+    fields = {"Exec": _desktop_exec(launcher), "Icon": _desktop_string(str(current / "icon.png"))}
+    entry = "\n".join(f"{key}={fields[key]}" if (key := line.partition("=")[0]) in fields else line
+                       for line in template.splitlines()) + "\n"
+    wrapper = f'#!/bin/sh\nexec python3 {shlex.quote(str(current / "launcher.py"))} "$@"\n'
+    return {launcher: (wrapper, 0o755), desktop: (entry, 0o644)}
+
+
+def install_desktop_entries(bundle):
+    home = data_home()
+    for path, (content, mode) in _desktop_entries(bundle, home / "stillepost/app/current", home).items():
+        _publish_desktop_file(path, content, mode)
+
+
+def migrate_desktop_entries(bundle):
+    home = data_home()
+    logical = home / "stillepost/app/current"
+    physical = bundle.parent / "current"
+    if logical == physical or logical.resolve() != bundle:
+        return
+    old = _desktop_entries(bundle, physical, home)
+    for path, (content, mode) in _desktop_entries(bundle, logical, home).items():
+        # Nur die unveränderten Ausgaben des alten Installers ersetzen.
+        # Das separat angepasste Menü oder ein fehlender Starter bleibt erhalten.
+        if not path.is_symlink() and path.is_file() and path.read_bytes() == old[path][0].encode("utf-8"):
+            _publish_desktop_file(path, content, mode)
 
 
 def check_library_path(path):
@@ -162,9 +218,11 @@ def verified_directory(path, identity):
         or type(identity.get("inode")) is not int
     ):
         raise UpdateError("Installationsrest kann nicht geprüft werden.")
-    if not os.path.lexists(path):
+    try:
+        actual = installed_identity(path)
+    except FileNotFoundError:
         return None
-    if installed_identity(path) != {"device": identity["device"], "inode": identity["inode"]}:
+    if actual != {"device": identity["device"], "inode": identity["inode"]}:
         raise UpdateError("Installationsrest hat sich inzwischen geändert.")
     return path
 
@@ -441,7 +499,7 @@ class Updater:
                 # Das nächste Update muss weiterhin demselben Vertrauensanker folgen.
                 if (stage / "update-public.pem").read_bytes() != self.key.read_bytes():
                     raise UpdateError("Unbestätigter Schlüsselwechsel.")
-                env = self._bundle_environment(stage)
+                env = self._bundle_environment(stage, isolated=True)
                 subprocess.run(
                     [str(stage / "bin/stillepost-linux"), "--version"],
                     env=env,
@@ -498,18 +556,22 @@ class Updater:
         return {"installed": True, "version": version, "root": str(root)}
 
     @staticmethod
-    def _bundle_environment(bundle):
+    def _bundle_environment(bundle, *, isolated=False):
         check_library_path(bundle)
         library_path = str(bundle / "lib")
-        if os.environ.get("LD_LIBRARY_PATH"):
-            library_path += ":" + os.environ["LD_LIBRARY_PATH"]
-        return dict(os.environ, LD_LIBRARY_PATH=library_path)
+        env = dict(os.environ, LD_LIBRARY_PATH=library_path)
+        if isolated:
+            env.pop("LD_PRELOAD", None)
+            env.pop("LD_AUDIT", None)
+        elif os.environ.get("LD_LIBRARY_PATH"):
+            env["LD_LIBRARY_PATH"] += ":" + os.environ["LD_LIBRARY_PATH"]
+        return env
 
     @staticmethod
     def _probe_local_bundle(bundle):
         subprocess.run(
             [str(bundle / "bin/stillepost-linux"), "--version"],
-            env=Updater._bundle_environment(bundle),
+            env=Updater._bundle_environment(bundle, isolated=True),
             stdout=subprocess.DEVNULL,
             check=True,
             timeout=15,
